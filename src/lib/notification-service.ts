@@ -540,6 +540,8 @@ export async function notifyRefundApprovalNeeded(
     refundNumber: string;
     customerName: string;
     amount: number;
+    /** Roles that must act on this refund (Sales Manager stage or Accounts stage). */
+    roles: string[];
   },
 ) {
   const users = await client.user.findMany({
@@ -548,7 +550,7 @@ export async function notifyRefundApprovalNeeded(
       companies: { some: { companyId: input.companyId } },
       roles: {
         some: {
-          role: { name: { in: [ROLES.SALES_MANAGER, ROLES.SUPER_ADMIN] } },
+          role: { name: { in: input.roles } },
         },
       },
     },

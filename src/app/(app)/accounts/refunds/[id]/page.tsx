@@ -4,12 +4,13 @@ import { auth } from "@/lib/auth";
 import {
   canAccessRefundCompany,
   canAccessRefundsModule,
-  canApproveRefund,
   canCancelRefund,
   canEditRefundDraft,
   canProcessRefund,
+  canReturnRefundForCorrection,
   canViewAllRefunds,
   getAccessibleRefundCompanyIds,
+  refundApprovalQueueStatuses,
 } from "@/lib/customer-refund-permissions";
 import {
   getCustomerRefund,
@@ -47,7 +48,8 @@ export default async function RefundDetailPage({
     <RefundDetail
       initialRefund={refund}
       initialActivity={activity}
-      canApprove={canApproveRefund(session.user.roles)}
+      canApprove={refundApprovalQueueStatuses(session.user.roles).includes(refund.status)}
+      canReturn={canReturnRefundForCorrection(session.user.roles)}
       canProcess={canProcessRefund(session.user.roles)}
       canEdit={canEditRefundDraft(
         session.user.roles,

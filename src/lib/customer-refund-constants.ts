@@ -2,7 +2,8 @@ import type { CustomerRefundReason, CustomerRefundStatus } from "@prisma/client"
 
 export const CUSTOMER_REFUND_STATUS_LABELS: Record<CustomerRefundStatus, string> = {
   DRAFT: "Draft",
-  PENDING_APPROVAL: "Pending Approval",
+  PENDING_APPROVAL: "Pending Sales Manager",
+  PENDING_ACCOUNTS: "Pending Accounts",
   REJECTED: "Rejected",
   APPROVED: "Approved",
   PROCESSING: "Processing",
@@ -58,9 +59,20 @@ export const CUSTOMER_REFUND_LOCKED_FIELDS = [
   "transactionReferences",
 ] as const;
 
-/** Waiting on the Sales Manager. */
-export const CUSTOMER_REFUND_APPROVAL_QUEUE_STATUSES: CustomerRefundStatus[] = [
+/** Stage 1: waiting on the Sales Manager. */
+export const CUSTOMER_REFUND_SALES_MANAGER_QUEUE_STATUSES: CustomerRefundStatus[] = [
   "PENDING_APPROVAL",
+];
+
+/** Stage 2: Sales Manager approved, waiting on Accounts. */
+export const CUSTOMER_REFUND_ACCOUNTS_QUEUE_STATUSES: CustomerRefundStatus[] = [
+  "PENDING_ACCOUNTS",
+];
+
+/** Any refund still waiting on an approval stage. */
+export const CUSTOMER_REFUND_APPROVAL_QUEUE_STATUSES: CustomerRefundStatus[] = [
+  ...CUSTOMER_REFUND_SALES_MANAGER_QUEUE_STATUSES,
+  ...CUSTOMER_REFUND_ACCOUNTS_QUEUE_STATUSES,
 ];
 
 /** Waiting on Accounts / Super Admin to move money. */

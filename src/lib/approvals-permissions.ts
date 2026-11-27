@@ -1,4 +1,5 @@
 import { canApproveDispatchCancel } from "@/lib/dispatch-permissions";
+import { canApproveRefund } from "@/lib/customer-refund-permissions";
 import { canApproveOpeningStock } from "@/lib/inventory-audit-permissions";
 import {
   canApproveIncomingLotEdit,
@@ -36,6 +37,7 @@ export function canAccessApprovalsInbox(userRoles: string[]): boolean {
     canApproveOpeningStock(userRoles) ||
     canApprovePanelDamage(userRoles) ||
     canApproveIncomingLotEdit(userRoles) ||
-    canApproveProductRateChange(userRoles)
+    canApproveProductRateChange(userRoles) ||
+    canApproveRefund(userRoles)
   );
 }

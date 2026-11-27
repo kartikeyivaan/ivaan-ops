@@ -1,13 +1,20 @@
 import type { PrismaClient } from "@prisma/client";
 import type { Session } from "next-auth";
+import type { CustomerRefundStatus } from "@prisma/client";
 import { ROLES, hasRole, isSuperAdmin } from "@/lib/rbac";
 import { getSessionCompanyIds } from "@/lib/session";
 
 /** Raise a refund request. */
 const REQUEST_ROLES = [ROLES.SUPER_ADMIN, ROLES.SALES_EXECUTIVE] as const;
 
-/** Sales Manager decision stage. */
-const APPROVE_ROLES = [ROLES.SUPER_ADMIN, ROLES.SALES_MANAGER] as const;
+/** Stage 1: Sales Manager approves a submitted refund. */
+const SALES_MANAGER_APPROVE_ROLES = [ROLES.SUPER_ADMIN, ROLES.SALES_MANAGER] as const;
+
+/**
+ * Stage 2: Accounts approves after the Sales Manager. Processing (money movement)
+ * is only possible once Accounts has approved.
+ */
+const ACCOUNTS_APPROVE_ROLES = [ROLES.SUPER_ADMIN, ROLES.ACCOUNTS] as const;
 
 /** Accounts execution stage. */
 const PROCESS_ROLES = [ROLES.SUPER_ADMIN, ROLES.ACCOUNTS] as const;
@@ -39,13 +46,39 @@ export function canViewAllRefunds(userRoles: string[]): boolean {
   return hasRole(userRoles, [...VIEW_ALL_ROLES]);
 }
 
+/** Holds at least one approval stage (used for module navigation and inbox). */
 export function canApproveRefund(userRoles: string[]): boolean {
-  return hasRole(userRoles, [...APPROVE_ROLES]);
+  return (
+    hasRole(userRoles, [...SALES_MANAGER_APPROVE_ROLES]) ||
+    hasRole(userRoles, [...ACCOUNTS_APPROVE_ROLES])
+  );
 }
 
-/** Sales Manager may send an approved refund back for correction. */
+/** Can decide a refund sitting in the given status. */
+export function canApproveRefundAtStage(
+  userRoles: string[],
+  status: CustomerRefundStatus,
+): boolean {
+  if (status === "PENDING_APPROVAL") {
+    return hasRole(userRoles, [...SALES_MANAGER_APPROVE_ROLES]);
+  }
+  if (status === "PENDING_ACCOUNTS") {
+    return hasRole(userRoles, [...ACCOUNTS_APPROVE_ROLES]);
+  }
+  return false;
+}
+
+/** Approval queue statuses this user is responsible for. */
+export function refundApprovalQueueStatuses(userRoles: string[]): CustomerRefundStatus[] {
+  const statuses: CustomerRefundStatus[] = [];
+  if (hasRole(userRoles, [...SALES_MANAGER_APPROVE_ROLES])) statuses.push("PENDING_APPROVAL");
+  if (hasRole(userRoles, [...ACCOUNTS_APPROVE_ROLES])) statuses.push("PENDING_ACCOUNTS");
+  return statuses;
+}
+
+/** Either approval stage may send a refund back for correction. */
 export function canReturnRefundForCorrection(userRoles: string[]): boolean {
-  return hasRole(userRoles, [...APPROVE_ROLES]);
+  return canApproveRefund(userRoles);
 }
 
 export function canProcessRefund(userRoles: string[]): boolean {

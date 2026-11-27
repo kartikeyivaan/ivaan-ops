@@ -5,8 +5,8 @@ import {
   canApproveRefund,
   canRequestRefund,
   getAccessibleRefundCompanyIds,
+  refundApprovalQueueStatuses,
 } from "@/lib/customer-refund-permissions";
-import { CUSTOMER_REFUND_APPROVAL_QUEUE_STATUSES } from "@/lib/customer-refund-constants";
 import { listCustomerRefunds } from "@/lib/customer-refund-service";
 import { prisma } from "@/lib/prisma";
 
@@ -20,7 +20,7 @@ export default async function RefundApprovalQueuePage() {
   const [refunds, firms] = await Promise.all([
     listCustomerRefunds(prisma, {
       companyIds,
-      statuses: CUSTOMER_REFUND_APPROVAL_QUEUE_STATUSES,
+      statuses: refundApprovalQueueStatuses(session.user.roles),
     }),
     prisma.company.findMany({
       where: { id: { in: companyIds } },

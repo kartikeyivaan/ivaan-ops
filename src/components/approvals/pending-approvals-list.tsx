@@ -66,6 +66,8 @@ function approveEndpoint(item: PendingApprovalItem): { url: string; body?: objec
         url: `/api/proforma-invoices/${item.moduleId}/approve-credit-accounts`,
         body: {},
       };
+    case "CUSTOMER_REFUND":
+      return { url: `/api/customer-refunds/${item.moduleId}/approve`, body: {} };
     case "PROJECT_PROPOSAL":
       return { url: `/api/project-proposals/${item.moduleId}/approve`, body: {} };
     case "PROJECT_MATERIAL":
@@ -124,6 +126,11 @@ function rejectEndpoint(
     case "PI_CREDIT":
     case "PI_CREDIT_ACCOUNTS":
       return { url: `/api/proforma-invoices/${item.moduleId}/reject-credit`, body: { reason } };
+    case "CUSTOMER_REFUND":
+      return {
+        url: `/api/customer-refunds/${item.moduleId}/reject`,
+        body: { rejectionReason: reason },
+      };
     case "PROJECT_PROPOSAL":
       return { url: `/api/project-proposals/${item.moduleId}/reject`, body: { reason } };
     case "PROJECT_MATERIAL":

@@ -1,6 +1,7 @@
 import {
   ApprovalModuleType,
   ApprovalRequestStatus,
+  CustomerRefundStatus,
   DamageReportStatus,
   DispatchStatus,
   IncomingLotChangeStatus,
@@ -26,6 +27,11 @@ import { canApproveProjectProposals } from "@/lib/project-proposal-permissions";
 import { canEditProjectMaterial } from "@/lib/project-permissions";
 import { canApproveProductRateChange } from "@/lib/product-rate-change-permissions";
 import { canApproveQuotationPricing } from "@/lib/quotation-permissions";
+import {
+  canApproveRefund,
+  refundApprovalQueueStatuses,
+} from "@/lib/customer-refund-permissions";
+import { CUSTOMER_REFUND_REASON_LABELS } from "@/lib/customer-refund-constants";
 import { buildCrossCompanyTransferApprovalReasonMap } from "@/lib/cross-company-transfer-approval-reason";
 import { buildDispatchTodayPlannedReasonMap } from "@/lib/dispatch-today-approval-reason";
 import { decimalToNumber } from "@/lib/inventory";
@@ -51,7 +57,8 @@ export type ApprovalType =
   | "PANEL_DAMAGE"
   | "CROSS_COMPANY_TRANSFER"
   | "INCOMING_LOT_EDIT"
-  | "PRODUCT_RATE_CHANGE";
+  | "PRODUCT_RATE_CHANGE"
+  | "CUSTOMER_REFUND";
 
 export type PendingApprovalItem = {
   id: string;
@@ -99,6 +106,7 @@ const TYPE_LABELS: Record<ApprovalType, string> = {
   CROSS_COMPANY_TRANSFER: "Cross-company transfer",
   INCOMING_LOT_EDIT: "Incoming lot edit",
   PRODUCT_RATE_CHANGE: "Product rate change",
+  CUSTOMER_REFUND: "Customer refund",
 };
 
 export function approvalTypeLabel(type: ApprovalType): string {
@@ -386,6 +394,28 @@ async function countPendingProposalApprovals(
   };
 }
 
+/**
+ * Customer refunds are raised straight onto the refund row (no ApprovalRequest),
+ * so the inbox counts refunds still PENDING_APPROVAL for the firm.
+ */
+async function countPendingCustomerRefundApprovals(
+  prisma: PrismaClient,
+  companyId: string,
+  statuses: CustomerRefundStatus[],
+): Promise<PendingCountBucket> {
+  const rows = await prisma.customerRefund.findMany({
+    where: { companyId, status: { in: statuses } },
+    select: { submittedAt: true, requestedAt: true },
+  });
+  if (rows.length === 0) return emptyCount("CUSTOMER_REFUND");
+  let oldestAt: Date | null = null;
+  for (const row of rows) {
+    const at = row.submittedAt ?? row.requestedAt;
+    if (!oldestAt || at < oldestAt) oldestAt = at;
+  }
+  return { type: "CUSTOMER_REFUND", count: rows.length, oldestAt };
+}
+
 async function countPendingProjectMaterialApprovals(
   prisma: PrismaClient,
   companyId: string,
@@ -508,6 +538,11 @@ export async function listPendingApprovalCounts(
       ),
     );
   }
+  if (include("CUSTOMER_REFUND") && canApproveRefund(userRoles)) {
+    buckets.push(
+      countPendingCustomerRefundApprovals(prisma, companyId, refundApprovalQueueStatuses(userRoles)),
+    );
+  }
   if (include("PROJECT_PROPOSAL") && canApproveProjectProposals(userRoles)) {
     buckets.push(countPendingProposalApprovals(prisma, companyId));
   }
@@ -581,6 +616,11 @@ async function listPendingApprovalsForCompany(
   }
   if (canApprovePiCreditAccounts(userRoles)) {
     buckets.push(listPendingPiCreditAccountsApprovals(prisma, companyId));
+  }
+  if (canApproveRefund(userRoles)) {
+    buckets.push(
+      listPendingCustomerRefundApprovals(prisma, companyId, refundApprovalQueueStatuses(userRoles)),
+    );
   }
   if (canApproveProjectProposals(userRoles)) {
     buckets.push(listPendingProposalApprovals(prisma, companyId));
@@ -1196,6 +1236,37 @@ async function listPendingProposalApprovals(
       canReject: true,
     };
   });
+}
+
+async function listPendingCustomerRefundApprovals(
+  prisma: PrismaClient,
+  companyId: string,
+  statuses: CustomerRefundStatus[],
+): Promise<PendingApprovalItem[]> {
+  const refunds = await prisma.customerRefund.findMany({
+    where: { companyId, status: { in: statuses } },
+    include: {
+      customer: { select: { customerName: true } },
+      requestedBy: { select: { name: true } },
+    },
+    orderBy: { submittedAt: "desc" },
+  });
+
+  return refunds.map((refund) => ({
+    id: `CUSTOMER_REFUND:${refund.id}`,
+    type: "CUSTOMER_REFUND" as const,
+    moduleId: refund.id,
+    documentNo: refund.refundNumber,
+    subjectName: refund.customer.customerName,
+    reason: `${CUSTOMER_REFUND_REASON_LABELS[refund.reason]} · ${formatInr(
+      decimalToNumber(refund.requestedAmount),
+    )}`,
+    requestedByName: refund.requestedBy.name,
+    requestedAt: toIso(refund.submittedAt ?? refund.requestedAt),
+    href: `/accounts/refunds/${refund.id}`,
+    canReject: true,
+    companyId,
+  }));
 }
 
 async function listPendingProjectMaterialApprovals(

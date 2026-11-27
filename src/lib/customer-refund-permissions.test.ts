@@ -3,12 +3,14 @@ import {
   canAccessRefundCompany,
   canAccessRefundsModule,
   canApproveRefund,
+  canApproveRefundAtStage,
   canCancelRefund,
   canEditRefundDraft,
   canProcessRefund,
   canRequestRefund,
   canReturnRefundForCorrection,
   canVerifyRefundPayment,
+  refundApprovalQueueStatuses,
   canViewAllRefunds,
 } from "@/lib/customer-refund-permissions";
 import { ROLES } from "@/lib/rbac";
@@ -29,22 +31,29 @@ describe("customer refund permissions", () => {
     expect(canViewAllRefunds(roles)).toBe(false);
   });
 
-  it("lets Sales Managers approve, reject and return for correction but not execute", () => {
+  it("lets Sales Managers decide stage 1 only, and never execute", () => {
     const roles = [ROLES.SALES_MANAGER];
     expect(canAccessRefundsModule(roles)).toBe(true);
     expect(canApproveRefund(roles)).toBe(true);
+    expect(canApproveRefundAtStage(roles, "PENDING_APPROVAL")).toBe(true);
+    expect(canApproveRefundAtStage(roles, "PENDING_ACCOUNTS")).toBe(false);
+    expect(refundApprovalQueueStatuses(roles)).toEqual(["PENDING_APPROVAL"]);
     expect(canReturnRefundForCorrection(roles)).toBe(true);
     expect(canViewAllRefunds(roles)).toBe(true);
     expect(canProcessRefund(roles)).toBe(false);
     expect(canRequestRefund(roles)).toBe(false);
   });
 
-  it("lets Accounts execute refunds but not approve them", () => {
+  it("lets Accounts decide stage 2 only, and execute refunds after approval", () => {
     const roles = [ROLES.ACCOUNTS];
     expect(canAccessRefundsModule(roles)).toBe(true);
+    expect(canApproveRefund(roles)).toBe(true);
+    expect(canApproveRefundAtStage(roles, "PENDING_APPROVAL")).toBe(false);
+    expect(canApproveRefundAtStage(roles, "PENDING_ACCOUNTS")).toBe(true);
+    expect(refundApprovalQueueStatuses(roles)).toEqual(["PENDING_ACCOUNTS"]);
+    expect(canReturnRefundForCorrection(roles)).toBe(true);
     expect(canProcessRefund(roles)).toBe(true);
     expect(canViewAllRefunds(roles)).toBe(true);
-    expect(canApproveRefund(roles)).toBe(false);
     expect(canRequestRefund(roles)).toBe(false);
   });
 

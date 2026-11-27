@@ -748,7 +748,10 @@ enum ModuleMasteryResetPeriod {
 
 enum CustomerRefundStatus {
   DRAFT
+  /// Waiting on the Sales Manager.
   PENDING_APPROVAL
+  /// Sales Manager approved; waiting on Accounts.
+  PENDING_ACCOUNTS
   REJECTED
   APPROVED
   PROCESSING

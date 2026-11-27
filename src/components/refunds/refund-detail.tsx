@@ -58,13 +58,16 @@ export function RefundDetail({
   initialRefund,
   initialActivity,
   canApprove,
+  canReturn,
   canProcess,
   canEdit,
   canCancel,
 }: {
   initialRefund: SerializedCustomerRefund;
   initialActivity: RefundActivityEntry[];
+  /** The viewer can decide the refund's current approval stage. */
   canApprove: boolean;
+  canReturn: boolean;
   canProcess: boolean;
   canEdit: boolean;
   canCancel: boolean;
@@ -78,7 +81,8 @@ export function RefundDetail({
   const [error, setError] = useState("");
 
   const isDraft = refund.status === "DRAFT";
-  const isPendingApproval = refund.status === "PENDING_APPROVAL";
+  const isPendingApproval =
+    refund.status === "PENDING_APPROVAL" || refund.status === "PENDING_ACCOUNTS";
   const isAwaitingExecution = ["APPROVED", "PROCESSING", "FAILED"].includes(
     refund.status,
   );
@@ -476,7 +480,7 @@ export function RefundDetail({
                   </Button>
                 </>
               ) : null}
-              {canApprove && isAwaitingExecution && !refund.utrNumber ? (
+              {canReturn && isAwaitingExecution && !refund.utrNumber ? (
                 <Button
                   type="button"
                   variant="outline"

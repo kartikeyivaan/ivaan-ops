@@ -25,6 +25,8 @@ import {
   writeRefundAuditTx,
 } from "@/lib/customer-refund-audit";
 import { decimalToNumber, getFinancialYear } from "@/lib/inventory";
+import { canApproveRefundAtStage } from "@/lib/customer-refund-permissions";
+import { ROLES } from "@/lib/rbac";
 import {
   notifyRefundApprovalNeeded,
   notifyRefundDecided,
@@ -73,6 +75,7 @@ export function isValidRefundAccountNumber(accountNumber: string): boolean {
 export const RESERVING_REFUND_STATUSES: CustomerRefundStatus[] = [
   "DRAFT",
   "PENDING_APPROVAL",
+  "PENDING_ACCOUNTS",
   "APPROVED",
   "PROCESSING",
   "FAILED",
@@ -1316,6 +1319,7 @@ export async function createCustomerRefund(
         refundNumber: created.refundNumber,
         customerName: customer.customerName,
         amount: input.requestedAmount,
+        roles: [ROLES.SALES_MANAGER, ROLES.SUPER_ADMIN],
       });
     }
 
@@ -1532,6 +1536,7 @@ export async function submitCustomerRefund(
       refundNumber: updated.refundNumber,
       customerName: existing.customer.customerName,
       amount: decimalToNumber(updated.requestedAmount),
+      roles: [ROLES.SALES_MANAGER, ROLES.SUPER_ADMIN],
     });
 
     return updated;
@@ -1552,7 +1557,12 @@ export async function approveCustomerRefund(
   const refund = await prisma.$transaction(async (tx) => {
     const existing = await tx.customerRefund.findUnique({ where: { id: input.id } });
     if (!existing) throw new Error("NOT_FOUND");
-    if (existing.status !== "PENDING_APPROVAL") throw new Error("REFUND_NOT_PENDING_APPROVAL");
+    if (!["PENDING_APPROVAL", "PENDING_ACCOUNTS"].includes(existing.status)) {
+      throw new Error("REFUND_NOT_PENDING_APPROVAL");
+    }
+    if (!canApproveRefundAtStage(input.actorRoles, existing.status)) {
+      throw new Error("REFUND_APPROVAL_FORBIDDEN");
+    }
 
     const receiptIds = await loadRefundReceiptIds(tx, existing);
     await lockBankTransactions(tx, receiptIds);
@@ -1566,7 +1576,43 @@ export async function approveCustomerRefund(
       throw new Error("REFUND_AMOUNT_EXCEEDS_AVAILABLE");
     }
 
-    // Approving freezes amount, customer, firm, payee account and references.
+    // Stage 1 (Sales Manager): hand over to Accounts. Nothing is frozen yet.
+    if (existing.status === "PENDING_APPROVAL") {
+      const updated = await tx.customerRefund.update({
+        where: { id: existing.id },
+        data: { status: "PENDING_ACCOUNTS" },
+        include: refundInclude,
+      });
+
+      await writeRefundAuditTx(tx, {
+        eventType: REFUND_AUDIT_EVENTS.REFUND_APPROVED,
+        recordId: updated.id,
+        action: "APPROVE",
+        performedBy: input.actorUserId,
+        performedByRoles: input.actorRoles,
+        companyId: updated.companyId,
+        reference: updated.refundNumber,
+        remarks: input.remarks ?? null,
+        oldValue: { status: existing.status },
+        newValue: { status: updated.status, stage: "SALES_MANAGER" },
+      });
+
+      const customer = await tx.customer.findUnique({
+        where: { id: existing.customerId },
+        select: { customerName: true },
+      });
+      await notifyRefundApprovalNeeded(tx, {
+        companyId: updated.companyId,
+        refundNumber: updated.refundNumber,
+        customerName: customer?.customerName ?? "",
+        amount: requestedAmount,
+        roles: [ROLES.ACCOUNTS, ROLES.SUPER_ADMIN],
+      });
+
+      return updated;
+    }
+
+    // Stage 2 (Accounts): final approval. Approving freezes amount, customer, firm, payee account and references.
     const updated = await tx.customerRefund.update({
       where: { id: existing.id },
       data: {
@@ -1638,7 +1684,12 @@ export async function rejectCustomerRefund(
   const refund = await prisma.$transaction(async (tx) => {
     const existing = await tx.customerRefund.findUnique({ where: { id: input.id } });
     if (!existing) throw new Error("NOT_FOUND");
-    if (existing.status !== "PENDING_APPROVAL") throw new Error("REFUND_NOT_PENDING_APPROVAL");
+    if (!["PENDING_APPROVAL", "PENDING_ACCOUNTS"].includes(existing.status)) {
+      throw new Error("REFUND_NOT_PENDING_APPROVAL");
+    }
+    if (!canApproveRefundAtStage(input.actorRoles, existing.status)) {
+      throw new Error("REFUND_APPROVAL_FORBIDDEN");
+    }
 
     const updated = await tx.customerRefund.update({
       where: { id: existing.id },
@@ -1692,7 +1743,7 @@ export async function returnCustomerRefundForCorrection(
   const refund = await prisma.$transaction(async (tx) => {
     const existing = await tx.customerRefund.findUnique({ where: { id: input.id } });
     if (!existing) throw new Error("NOT_FOUND");
-    if (!["PENDING_APPROVAL", "APPROVED", "FAILED"].includes(existing.status)) {
+    if (!["PENDING_APPROVAL", "PENDING_ACCOUNTS", "APPROVED", "FAILED"].includes(existing.status)) {
       throw new Error("REFUND_NOT_RETURNABLE");
     }
     // Money already moved: correcting is no longer a request-level operation.
@@ -1975,7 +2026,7 @@ export async function cancelCustomerRefund(
     if (existing.status === "REFUNDED" || existing.utrNumber) {
       throw new Error("REFUND_ALREADY_EXECUTED");
     }
-    if (!["DRAFT", "PENDING_APPROVAL"].includes(existing.status)) {
+    if (!["DRAFT", "PENDING_APPROVAL", "PENDING_ACCOUNTS"].includes(existing.status)) {
       throw new Error("REFUND_NOT_CANCELLABLE");
     }
 

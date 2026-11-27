@@ -154,6 +154,11 @@ const SERVICE_ERROR_MAP: Record<string, [number, string, string]> = {
     "REFUND_NOT_PENDING_APPROVAL",
     "This refund is not awaiting approval.",
   ],
+  REFUND_APPROVAL_FORBIDDEN: [
+    403,
+    "REFUND_APPROVAL_FORBIDDEN",
+    "Your role cannot approve this refund at its current stage.",
+  ],
   REFUND_NOT_APPROVED: [
     409,
     "REFUND_NOT_APPROVED",

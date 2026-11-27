@@ -8,7 +8,12 @@ export function refundStatusVariant(status: CustomerRefundStatus): BadgeVariant 
   if (status === "REJECTED" || status === "CANCELLED" || status === "FAILED") {
     return "danger";
   }
-  if (status === "PENDING_APPROVAL" || status === "PROCESSING" || status === "APPROVED") {
+  if (
+    status === "PENDING_APPROVAL" ||
+    status === "PENDING_ACCOUNTS" ||
+    status === "PROCESSING" ||
+    status === "APPROVED"
+  ) {
     return "warning";
   }
   return "default";

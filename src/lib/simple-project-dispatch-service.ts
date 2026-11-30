@@ -17,18 +17,25 @@ import {
   type ProjectDispatchRecord,
 } from "@/lib/project-dispatch-service";
 import { generateProjectDispatchNumber } from "@/lib/projects";
-import { executeProjectDispatchStockMove } from "@/lib/project-stock-service";
+import {
+  executeProjectDispatchStockMove,
+  executeTransferBatches,
+} from "@/lib/project-stock-service";
 import { findJalgaonProjectsWarehouse } from "@/lib/project-service";
-import { SIMPLE_PROJECT_DISPATCH_LARGE_THRESHOLD } from "@/lib/simple-project-dispatch";
 import { resolveStoredSerials } from "@/lib/serial-resolution";
 import { findLiveOrLatestSerial } from "@/lib/serial-lifecycle";
-
-export { SIMPLE_PROJECT_DISPATCH_LARGE_THRESHOLD } from "@/lib/simple-project-dispatch";
 
 export type SimpleDispatchSerialInput = {
   serialId: string;
   productId: string;
 };
+
+/** PRD v0.3: a project is Active unless it is Complete (CLOSED) or Dropped (DROPPED). */
+export function isActiveProjectStatus(status: ProjectStatus): boolean {
+  return status !== ProjectStatus.CLOSED && status !== ProjectStatus.DROPPED;
+}
+
+export type SimpleProjectStatusTarget = "ACTIVE" | "COMPLETE" | "DROPPED";
 
 function serializeProjectDispatch(dispatch: ProjectDispatchRecord) {
   return {
@@ -61,9 +68,8 @@ function serializeProjectDispatch(dispatch: ProjectDispatchRecord) {
     })),
     heading: `Projects Dispatch - ${dispatch.project.projectNo} - ${dispatch.project.customerName}`,
     serialCount: dispatch.lines.reduce((sum, line) => sum + line.serials.length, 0),
-    requiresApproval:
-      dispatch.lines.reduce((sum, line) => sum + line.serials.length, 0) >
-      SIMPLE_PROJECT_DISPATCH_LARGE_THRESHOLD,
+    /** PRD v0.3: no approval step on confirm, whatever the serial count. */
+    requiresApproval: false,
   };
 }
 
@@ -79,9 +85,11 @@ export async function findProjectByProjectNo(
   const normalized = normalizeProjectNo(projectNo);
   if (!normalized) throw new Error("PROJECT_NO_REQUIRED");
 
+  // Soft-deleted projects no longer reserve their register number.
   const project = await prisma.project.findFirst({
     where: {
       companyId,
+      deletedAt: null,
       projectNo: { equals: normalized, mode: "insensitive" },
     },
     select: {
@@ -99,6 +107,41 @@ export async function findProjectByProjectNo(
   return project;
 }
 
+/** Project picker: only Active projects (PRD: Complete and Dropped never appear). */
+export async function listActiveProjectsForDispatch(
+  prisma: PrismaClient,
+  companyId: string,
+  q?: string,
+) {
+  const term = q?.trim();
+  const where: Prisma.ProjectWhereInput = {
+    companyId,
+    deletedAt: null,
+    status: { notIn: [ProjectStatus.CLOSED, ProjectStatus.DROPPED] },
+  };
+  if (term) {
+    where.OR = [
+      { projectNo: { contains: term, mode: "insensitive" } },
+      { customerName: { contains: term, mode: "insensitive" } },
+      { customerMobile: { contains: term } },
+    ];
+  }
+
+  return prisma.project.findMany({
+    where,
+    select: {
+      id: true,
+      projectNo: true,
+      customerName: true,
+      customerMobile: true,
+      siteAddress: true,
+      status: true,
+    },
+    orderBy: { projectNo: "asc" },
+    take: 50,
+  });
+}
+
 export async function createMinimalProject(
   prisma: PrismaClient,
   input: {
@@ -106,6 +149,8 @@ export async function createMinimalProject(
     companyCode: string;
     projectNo: string;
     customerName: string;
+    customerMobile: string;
+    siteAddress: string;
     createdById: string;
   },
 ) {
@@ -113,8 +158,12 @@ export async function createMinimalProject(
 
   const projectNo = normalizeProjectNo(input.projectNo);
   const customerName = input.customerName.trim();
+  const customerMobile = input.customerMobile.trim();
+  const siteAddress = input.siteAddress.trim();
   if (!projectNo) throw new Error("PROJECT_NO_REQUIRED");
   if (!customerName) throw new Error("CUSTOMER_NAME_REQUIRED");
+  if (!/^\d{10}$/.test(customerMobile)) throw new Error("MOBILE_INVALID");
+  if (!siteAddress) throw new Error("LOCATION_REQUIRED");
 
   const existing = await findProjectByProjectNo(prisma, input.companyId, projectNo);
   if (existing) throw new Error("PROJECT_NO_EXISTS");
@@ -130,8 +179,8 @@ export async function createMinimalProject(
         revisionId: null,
         warehouseId: warehouse.id,
         customerName,
-        customerMobile: "",
-        siteAddress: "",
+        customerMobile,
+        siteAddress,
         status: ProjectStatus.OPEN,
         createdById: input.createdById,
         updatedById: input.createdById,
@@ -190,7 +239,7 @@ async function describeUnavailableSerial(
     });
     if (projectRow) {
       const d = projectRow.dispatchLine.dispatch;
-      return `Already dispatched on ${d.dispatchNo} to project ${d.project.projectNo} (${d.project.customerName}).`;
+      return `Already dispatched on ${d.dispatchNo} to project ${d.project.projectNo} (${d.project.customerName}). Cancel that DC first to dispatch this serial again.`;
     }
     return "Already dispatched out of stock.";
   }
@@ -252,7 +301,7 @@ export async function lookupSerialsForSimpleProjectDispatch(
     if (!serial.product.serialTracking) {
       invalid.push({
         serialNumber,
-        reason: "Product is not serial-tracked. Simple Project Dispatch supports serials only.",
+        reason: "Product is not serial-tracked. Project Dispatch supports serials only.",
       });
       continue;
     }
@@ -357,6 +406,10 @@ async function validateSimpleSerialSelection(
   return rows;
 }
 
+function assertProjectActiveForDispatch(status: ProjectStatus) {
+  if (!isActiveProjectStatus(status)) throw new Error("PROJECT_CLOSED");
+}
+
 export async function createSimpleProjectDispatch(
   prisma: PrismaClient,
   input: {
@@ -364,17 +417,18 @@ export async function createSimpleProjectDispatch(
     projectId: string;
     createdById: string;
     receiverName?: string;
+    receiverMobile?: string;
     remarks?: string;
     serials: SimpleDispatchSerialInput[];
   },
 ) {
   const project = await prisma.project.findFirst({
-    where: { id: input.projectId, companyId: input.companyId },
+    where: { id: input.projectId, companyId: input.companyId, deletedAt: null },
     include: { company: true },
   });
   if (!project) throw new Error("NOT_FOUND");
   assertProjectsCompany(project.company);
-  if (project.status === ProjectStatus.CLOSED) throw new Error("PROJECT_CLOSED");
+  assertProjectActiveForDispatch(project.status);
 
   await validateSimpleSerialSelection(prisma, {
     companyId: input.companyId,
@@ -398,6 +452,7 @@ export async function createSimpleProjectDispatch(
           warehouseId: project.warehouseId,
           status: ProjectDispatchStatus.DRAFT,
           receiverName: input.receiverName?.trim() || null,
+          receiverMobile: input.receiverMobile?.trim() || null,
           remarks: input.remarks,
           createdById: input.createdById,
           lines: {
@@ -443,6 +498,7 @@ export async function updateSimpleProjectDispatchDraft(
     dispatchId: string;
     performedById: string;
     receiverName?: string;
+    receiverMobile?: string;
     remarks?: string;
     serials: SimpleDispatchSerialInput[];
   },
@@ -459,7 +515,7 @@ export async function updateSimpleProjectDispatchDraft(
   ) {
     throw new Error("INVALID_STATUS");
   }
-  if (existing.project.status === ProjectStatus.CLOSED) throw new Error("PROJECT_CLOSED");
+  assertProjectActiveForDispatch(existing.project.status);
 
   await validateSimpleSerialSelection(prisma, {
     companyId: input.companyId,
@@ -477,6 +533,7 @@ export async function updateSimpleProjectDispatchDraft(
         data: {
           status: ProjectDispatchStatus.DRAFT,
           receiverName: input.receiverName?.trim() || null,
+          receiverMobile: input.receiverMobile?.trim() || null,
           remarks: input.remarks,
           lines: {
             create: lineGroups.map((group, index) => ({
@@ -514,60 +571,6 @@ export async function updateSimpleProjectDispatchDraft(
   );
 }
 
-function countDispatchSerials(dispatch: {
-  lines: Array<{ serials: unknown[] }>;
-}): number {
-  return dispatch.lines.reduce((sum, line) => sum + line.serials.length, 0);
-}
-
-/** Warehouse (or anyone preparing): move large draft to pending approval. */
-export async function submitSimpleProjectDispatchForApproval(
-  prisma: PrismaClient,
-  input: { companyId: string; dispatchId: string; performedById: string },
-) {
-  const dispatch = await prisma.projectDispatch.findFirst({
-    where: { id: input.dispatchId, companyId: input.companyId },
-    include: {
-      project: { include: { company: true } },
-      lines: { include: { serials: true } },
-    },
-  });
-  if (!dispatch) throw new Error("NOT_FOUND");
-  assertProjectsCompany(dispatch.project.company);
-  if (dispatch.status !== ProjectDispatchStatus.DRAFT) throw new Error("INVALID_STATUS");
-  if (dispatch.project.status === ProjectStatus.CLOSED) throw new Error("PROJECT_CLOSED");
-
-  const serialCount = countDispatchSerials(dispatch);
-  if (serialCount === 0) throw new Error("LINES_REQUIRED");
-  if (serialCount <= SIMPLE_PROJECT_DISPATCH_LARGE_THRESHOLD) {
-    throw new Error("APPROVAL_NOT_REQUIRED");
-  }
-  if (!dispatch.receiverName?.trim()) {
-    throw new Error("RECEIVER_NAME_REQUIRED");
-  }
-
-  return prisma.$transaction(async (tx) => {
-    const updated = await tx.projectDispatch.update({
-      where: { id: dispatch.id },
-      data: { status: ProjectDispatchStatus.PENDING_APPROVAL },
-      include: projectDispatchInclude,
-    });
-
-    await writeAuditLogTx(tx, {
-      tableName: "project_dispatches",
-      recordId: dispatch.id,
-      action: "UPDATE",
-      oldValue: { status: ProjectDispatchStatus.DRAFT },
-      newValue: { status: ProjectDispatchStatus.PENDING_APPROVAL, serialCount },
-      performedBy: input.performedById,
-      companyId: input.companyId,
-      reference: dispatch.dispatchNo,
-    });
-
-    return serializeProjectDispatch(updated);
-  });
-}
-
 async function confirmSimpleProjectDispatchTx(
   tx: Prisma.TransactionClient,
   input: { companyId: string; dispatchId: string; performedById: string },
@@ -586,14 +589,17 @@ async function confirmSimpleProjectDispatchTx(
   });
   if (!dispatch) throw new Error("NOT_FOUND");
   assertProjectsCompany(dispatch.project.company);
-  if (dispatch.project.status === ProjectStatus.CLOSED) throw new Error("PROJECT_CLOSED");
+  assertProjectActiveForDispatch(dispatch.project.status);
   if (!dispatch.receiverName?.trim()) throw new Error("RECEIVER_NAME_REQUIRED");
+  if (!dispatch.receiverMobile || !/^\d{10}$/.test(dispatch.receiverMobile)) {
+    throw new Error("RECEIVER_MOBILE_REQUIRED");
+  }
   if (dispatch.lines.length === 0) throw new Error("LINES_REQUIRED");
 
-  const serialCount = countDispatchSerials(dispatch);
+  const serialCount = dispatch.lines.reduce((sum, line) => sum + line.serials.length, 0);
   if (serialCount === 0) throw new Error("LINES_REQUIRED");
 
-  // PM/SA may confirm from DRAFT (including large DCs = approve+confirm) or PENDING_APPROVAL.
+  // Confirm from DRAFT (or legacy PENDING_APPROVAL). No approval step for any size.
   if (
     dispatch.status !== ProjectDispatchStatus.DRAFT &&
     dispatch.status !== ProjectDispatchStatus.PENDING_APPROVAL
@@ -606,6 +612,28 @@ async function confirmSimpleProjectDispatchTx(
     const qty = decimalToNumber(line.qty);
     if (line.serials.length !== qty) throw new Error("SERIAL_REQUIRED");
 
+    // Record where each serial sits before it is auto-transferred into ISE Projects WH,
+    // so a cancel can return it to the same company and warehouse.
+    const originRows = await tx.inventorySerial.findMany({
+      where: { id: { in: line.serials.map((entry) => entry.serialId) } },
+      select: {
+        id: true,
+        currentWarehouseId: true,
+        lot: { select: { companyId: true } },
+      },
+    });
+    const originBySerialId = new Map(originRows.map((row) => [row.id, row]));
+    for (const entry of line.serials) {
+      const origin = originBySerialId.get(entry.serialId);
+      await tx.projectDispatchLineSerial.update({
+        where: { id: entry.id },
+        data: {
+          originCompanyId: origin?.lot.companyId ?? null,
+          originWarehouseId: origin?.currentWarehouseId ?? null,
+        },
+      });
+    }
+
     await executeProjectDispatchStockMove(tx, {
       projectCompanyId: input.companyId,
       projectsWarehouseId: dispatch.warehouseId,
@@ -615,7 +643,7 @@ async function confirmSimpleProjectDispatchTx(
       serialIds: line.serials.map((entry) => entry.serialId),
       stockSourceLog: null,
       performedById: input.performedById,
-      referenceNote: `Simple project dispatch staging for ${dispatch.dispatchNo}`,
+      referenceNote: `Project dispatch staging for ${dispatch.dispatchNo}`,
       allowAnySourceWarehouse: true,
     });
 
@@ -652,15 +680,9 @@ async function confirmSimpleProjectDispatchTx(
   }
 
   const nextProjectStatus =
-    dispatch.project.status === ProjectStatus.OPEN ||
-    dispatch.project.status === ProjectStatus.MATERIAL_DRAFT ||
-    dispatch.project.status === ProjectStatus.MATERIAL_PENDING_APPROVAL ||
-    dispatch.project.status === ProjectStatus.MATERIAL_ASSIGNED ||
-    dispatch.project.status === ProjectStatus.READY_FOR_DISPATCH
-      ? ProjectStatus.PARTIALLY_DISPATCHED
-      : dispatch.project.status === ProjectStatus.FULLY_DISPATCHED
-        ? ProjectStatus.FULLY_DISPATCHED
-        : ProjectStatus.PARTIALLY_DISPATCHED;
+    dispatch.project.status === ProjectStatus.FULLY_DISPATCHED
+      ? ProjectStatus.FULLY_DISPATCHED
+      : ProjectStatus.PARTIALLY_DISPATCHED;
 
   await tx.project.update({
     where: { id: dispatch.projectId },
@@ -703,7 +725,10 @@ export async function confirmSimpleProjectDispatch(
   });
 }
 
-/** Cancel dispatched (or draft) PDC and restock serials at Projects WH. PM/SA only. */
+/**
+ * Cancel a DRAFT / PENDING draft directly (no stock was moved).
+ * A DISPATCHED DC cannot be cancelled here: it needs a cancel request and Super Admin approval.
+ */
 export async function cancelSimpleProjectDispatch(
   prisma: PrismaClient,
   input: { companyId: string; dispatchId: string; performedById: string },
@@ -712,21 +737,117 @@ export async function cancelSimpleProjectDispatch(
     async (tx) => {
       const dispatch = await tx.projectDispatch.findFirst({
         where: { id: input.dispatchId, companyId: input.companyId },
+        include: { project: { include: { company: true } } },
+      });
+      if (!dispatch) throw new Error("NOT_FOUND");
+      assertProjectsCompany(dispatch.project.company);
+
+      if (dispatch.status === ProjectDispatchStatus.DISPATCHED) {
+        throw new Error("CANCEL_REQUEST_REQUIRED");
+      }
+      if (
+        dispatch.status !== ProjectDispatchStatus.DRAFT &&
+        dispatch.status !== ProjectDispatchStatus.PENDING_APPROVAL
+      ) {
+        throw new Error("INVALID_STATUS");
+      }
+
+      const updated = await tx.projectDispatch.update({
+        where: { id: dispatch.id },
+        data: { status: ProjectDispatchStatus.CANCELLED },
+        include: projectDispatchInclude,
+      });
+      await writeAuditLogTx(tx, {
+        tableName: "project_dispatches",
+        recordId: dispatch.id,
+        action: "UPDATE",
+        oldValue: { status: dispatch.status },
+        newValue: { status: ProjectDispatchStatus.CANCELLED },
+        performedBy: input.performedById,
+        companyId: input.companyId,
+        reference: dispatch.dispatchNo,
+      });
+      return serializeProjectDispatch(updated);
+    },
+    { maxWait: 10_000, timeout: 60_000 },
+  );
+}
+
+/** Anyone in the channel can request cancel of a DISPATCHED DC. A reason is mandatory. */
+export async function requestSimpleProjectDispatchCancel(
+  prisma: PrismaClient,
+  input: { companyId: string; dispatchId: string; performedById: string; reason: string },
+) {
+  const reason = input.reason.trim();
+  if (!reason) throw new Error("CANCEL_REASON_REQUIRED");
+
+  return prisma.$transaction(
+    async (tx) => {
+      const dispatch = await tx.projectDispatch.findFirst({
+        where: { id: input.dispatchId, companyId: input.companyId },
+        include: { project: { include: { company: true } } },
+      });
+      if (!dispatch) throw new Error("NOT_FOUND");
+      assertProjectsCompany(dispatch.project.company);
+      if (dispatch.status !== ProjectDispatchStatus.DISPATCHED) throw new Error("INVALID_STATUS");
+
+      const now = new Date();
+      const updated = await tx.projectDispatch.update({
+        where: { id: dispatch.id },
+        data: {
+          status: ProjectDispatchStatus.CANCEL_PENDING,
+          cancelReason: reason,
+          cancelRequestedBy: input.performedById,
+          cancelRequestedAt: now,
+          cancelDecidedBy: null,
+          cancelDecidedAt: null,
+          cancelRemarks: null,
+        },
+        include: projectDispatchInclude,
+      });
+      await writeAuditLogTx(tx, {
+        tableName: "project_dispatches",
+        recordId: dispatch.id,
+        action: "UPDATE",
+        oldValue: { status: ProjectDispatchStatus.DISPATCHED },
+        newValue: { status: ProjectDispatchStatus.CANCEL_PENDING, reason },
+        performedBy: input.performedById,
+        companyId: input.companyId,
+        reference: dispatch.dispatchNo,
+      });
+      return serializeProjectDispatch(updated);
+    },
+    { maxWait: 10_000, timeout: 60_000 },
+  );
+}
+
+/**
+ * Decide a cancel request. Only Super Admin may decide (enforced by the route).
+ * Any Super Admin may decide, including the one who requested it.
+ */
+export async function decideSimpleProjectDispatchCancel(
+  prisma: PrismaClient,
+  input: {
+    companyId: string;
+    dispatchId: string;
+    performedById: string;
+    approve: boolean;
+    remarks?: string;
+  },
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const dispatch = await tx.projectDispatch.findFirst({
+        where: { id: input.dispatchId, companyId: input.companyId },
         include: {
           project: { include: { company: true } },
-          warehouse: true,
           lines: {
             include: {
-              product: { select: { id: true, serialTracking: true, displayName: true } },
+              product: { select: { id: true, serialTracking: true } },
               serials: {
                 include: {
                   serial: {
-                    select: {
-                      id: true,
-                      serialNumber: true,
-                      status: true,
-                      currentWarehouseId: true,
-                    },
+                    select: { id: true, serialNumber: true, status: true, currentWarehouseId: true },
                   },
                 },
               },
@@ -736,26 +857,30 @@ export async function cancelSimpleProjectDispatch(
       });
       if (!dispatch) throw new Error("NOT_FOUND");
       assertProjectsCompany(dispatch.project.company);
-
-      if (dispatch.status === ProjectDispatchStatus.CANCELLED) {
+      if (dispatch.status !== ProjectDispatchStatus.CANCEL_PENDING) {
         throw new Error("INVALID_STATUS");
       }
 
-      if (
-        dispatch.status === ProjectDispatchStatus.DRAFT ||
-        dispatch.status === ProjectDispatchStatus.PENDING_APPROVAL
-      ) {
+      const now = new Date();
+      const remarks = input.remarks?.trim() || null;
+
+      if (!input.approve) {
         const updated = await tx.projectDispatch.update({
           where: { id: dispatch.id },
-          data: { status: ProjectDispatchStatus.CANCELLED },
+          data: {
+            status: ProjectDispatchStatus.DISPATCHED,
+            cancelDecidedBy: input.performedById,
+            cancelDecidedAt: now,
+            cancelRemarks: remarks,
+          },
           include: projectDispatchInclude,
         });
         await writeAuditLogTx(tx, {
           tableName: "project_dispatches",
           recordId: dispatch.id,
           action: "UPDATE",
-          oldValue: { status: dispatch.status },
-          newValue: { status: ProjectDispatchStatus.CANCELLED },
+          oldValue: { status: ProjectDispatchStatus.CANCEL_PENDING },
+          newValue: { status: ProjectDispatchStatus.DISPATCHED, decision: "REJECTED", remarks },
           performedBy: input.performedById,
           companyId: input.companyId,
           reference: dispatch.dispatchNo,
@@ -763,66 +888,262 @@ export async function cancelSimpleProjectDispatch(
         return serializeProjectDispatch(updated);
       }
 
-      if (dispatch.status !== ProjectDispatchStatus.DISPATCHED) {
-        throw new Error("INVALID_STATUS");
-      }
-
-      const serialIdsToRelease: string[] = [];
-      for (const line of dispatch.lines) {
-        if (!line.product.serialTracking) throw new Error("CANCEL_NON_SERIAL_UNSUPPORTED");
-        for (const row of line.serials) {
-          const serial = row.serial;
-          if (serial.status !== SerialStatus.DISPATCHED) {
-            throw new Error("CANCEL_STOCK_MOVED");
-          }
-          if (serial.currentWarehouseId !== dispatch.warehouseId) {
-            throw new Error("CANCEL_STOCK_MOVED");
-          }
-          serialIdsToRelease.push(serial.id);
-        }
-      }
-
-      if (serialIdsToRelease.length > 0) {
-        await tx.inventorySerial.updateMany({
-          where: { id: { in: serialIdsToRelease } },
-          data: { status: SerialStatus.AVAILABLE },
-        });
-      }
-
-      await tx.inventoryTransaction.deleteMany({
-        where: { referenceType: "PROJECT_DISPATCH", referenceId: dispatch.id },
-      });
-
-      await tx.inventoryEvent.updateMany({
-        where: {
-          sourceType: "PROJECT_DISPATCH",
-          sourceId: dispatch.id,
-          status: { not: InventoryEventStatus.CANCELLED },
-        },
-        data: { status: InventoryEventStatus.CANCELLED },
-      });
+      const restocked = await restockDispatchedSerialsTx(tx, dispatch, input.performedById);
 
       const updated = await tx.projectDispatch.update({
         where: { id: dispatch.id },
-        data: { status: ProjectDispatchStatus.CANCELLED },
+        data: {
+          status: ProjectDispatchStatus.CANCELLED,
+          cancelDecidedBy: input.performedById,
+          cancelDecidedAt: now,
+          cancelRemarks: remarks,
+        },
         include: projectDispatchInclude,
       });
-
       await writeAuditLogTx(tx, {
         tableName: "project_dispatches",
         recordId: dispatch.id,
         action: "UPDATE",
-        oldValue: { status: ProjectDispatchStatus.DISPATCHED },
+        oldValue: { status: ProjectDispatchStatus.CANCEL_PENDING },
         newValue: {
           status: ProjectDispatchStatus.CANCELLED,
-          restockedSerials: serialIdsToRelease.length,
+          decision: "APPROVED",
+          remarks,
+          restockedSerials: restocked.serialCount,
+          returnedToOrigin: restocked.returnedToOriginCount,
         },
         performedBy: input.performedById,
         companyId: input.companyId,
         reference: dispatch.dispatchNo,
       });
-
       return serializeProjectDispatch(updated);
+    },
+    { maxWait: 10_000, timeout: 60_000 },
+  );
+}
+
+type RestockDispatch = {
+  id: string;
+  dispatchNo: string;
+  companyId: string;
+  warehouseId: string;
+  lines: Array<{
+    productId: string;
+    product: { serialTracking: boolean };
+    serials: Array<{
+      originCompanyId: string | null;
+      originWarehouseId: string | null;
+      serial: { id: string; status: SerialStatus; currentWarehouseId: string };
+    }>;
+  }>;
+};
+
+/**
+ * Put every serial of a cancelled DC back into stock. Serials are returned to the company and
+ * warehouse recorded at dispatch (internal transfer back). Serials without a recorded origin stay
+ * in Projects WH (legacy dispatches). Refuses if any serial has since moved or been sold.
+ */
+async function restockDispatchedSerialsTx(
+  tx: Prisma.TransactionClient,
+  dispatch: RestockDispatch,
+  performedById: string,
+): Promise<{ serialCount: number; returnedToOriginCount: number }> {
+  const releaseIds: string[] = [];
+  const returnGroups = new Map<
+    string,
+    { companyId: string; warehouseId: string; productId: string; serialIds: string[] }
+  >();
+
+  for (const line of dispatch.lines) {
+    if (!line.product.serialTracking) throw new Error("CANCEL_NON_SERIAL_UNSUPPORTED");
+    for (const row of line.serials) {
+      const serial = row.serial;
+      if (serial.status !== SerialStatus.DISPATCHED) throw new Error("CANCEL_STOCK_MOVED");
+      if (serial.currentWarehouseId !== dispatch.warehouseId) throw new Error("CANCEL_STOCK_MOVED");
+      releaseIds.push(serial.id);
+
+      const originCompanyId = row.originCompanyId;
+      const originWarehouseId = row.originWarehouseId;
+      if (!originCompanyId || !originWarehouseId || originWarehouseId === dispatch.warehouseId) {
+        continue;
+      }
+      const key = `${originCompanyId}|${originWarehouseId}|${line.productId}`;
+      const group = returnGroups.get(key) ?? {
+        companyId: originCompanyId,
+        warehouseId: originWarehouseId,
+        productId: line.productId,
+        serialIds: [],
+      };
+      group.serialIds.push(serial.id);
+      returnGroups.set(key, group);
+    }
+  }
+
+  if (releaseIds.length > 0) {
+    await tx.inventorySerial.updateMany({
+      where: { id: { in: releaseIds } },
+      data: { status: SerialStatus.AVAILABLE },
+    });
+  }
+
+  await tx.inventoryTransaction.deleteMany({
+    where: { referenceType: "PROJECT_DISPATCH", referenceId: dispatch.id },
+  });
+
+  await tx.inventoryEvent.updateMany({
+    where: {
+      sourceType: "PROJECT_DISPATCH",
+      sourceId: dispatch.id,
+      status: { not: InventoryEventStatus.CANCELLED },
+    },
+    data: { status: InventoryEventStatus.CANCELLED },
+  });
+
+  let returnedToOriginCount = 0;
+  for (const group of returnGroups.values()) {
+    await executeTransferBatches(tx, {
+      batches: [
+        {
+          fromCompanyId: dispatch.companyId,
+          fromWarehouseId: dispatch.warehouseId,
+          lines: [
+            {
+              productId: group.productId,
+              qty: group.serialIds.length,
+              serialIds: group.serialIds,
+            },
+          ],
+        },
+      ],
+      toCompanyId: group.companyId,
+      toWarehouseId: group.warehouseId,
+      performedById,
+      referenceNote: `Cancel of ${dispatch.dispatchNo}: return to origin warehouse`,
+    });
+    returnedToOriginCount += group.serialIds.length;
+  }
+
+  return { serialCount: releaseIds.length, returnedToOriginCount };
+}
+
+/**
+ * Set a project's Active / Complete / Dropped state. Reversible. Completing or dropping is blocked
+ * while any draft or pending dispatch exists.
+ */
+export async function setSimpleProjectStatus(
+  prisma: PrismaClient,
+  input: {
+    companyId: string;
+    projectId: string;
+    performedById: string;
+    target: SimpleProjectStatusTarget;
+  },
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const project = await tx.project.findFirst({
+        where: { id: input.projectId, companyId: input.companyId, deletedAt: null },
+        include: { company: true },
+      });
+      if (!project) throw new Error("NOT_FOUND");
+      assertProjectsCompany(project.company);
+
+      if (input.target !== "ACTIVE") {
+        const openDrafts = await tx.projectDispatch.count({
+          where: {
+            projectId: project.id,
+            status: {
+              in: [ProjectDispatchStatus.DRAFT, ProjectDispatchStatus.PENDING_APPROVAL],
+            },
+          },
+        });
+        if (openDrafts > 0) throw new Error("PROJECT_HAS_OPEN_DRAFT");
+      }
+
+      let nextStatus: ProjectStatus;
+      if (input.target === "COMPLETE") {
+        nextStatus = ProjectStatus.CLOSED;
+      } else if (input.target === "DROPPED") {
+        nextStatus = ProjectStatus.DROPPED;
+      } else {
+        const confirmed = await tx.projectDispatch.count({
+          where: { projectId: project.id, status: ProjectDispatchStatus.DISPATCHED },
+        });
+        nextStatus = confirmed > 0 ? ProjectStatus.PARTIALLY_DISPATCHED : ProjectStatus.OPEN;
+      }
+
+      const updated = await tx.project.update({
+        where: { id: project.id },
+        data: { status: nextStatus, updatedById: input.performedById },
+        select: { id: true, projectNo: true, status: true },
+      });
+
+      await writeAuditLogTx(tx, {
+        tableName: "projects",
+        recordId: project.id,
+        action: "UPDATE",
+        oldValue: { status: project.status },
+        newValue: { status: nextStatus, target: input.target },
+        performedBy: input.performedById,
+        companyId: input.companyId,
+        reference: project.projectNo,
+      });
+
+      return updated;
+    },
+    { maxWait: 10_000, timeout: 60_000 },
+  );
+}
+
+/**
+ * Soft-delete a project. Allowed only when every dispatch is CANCELLED (or there are none).
+ * A Dropped project additionally needs a Super Admin approver id (the route checks the role).
+ */
+export async function deleteSimpleProject(
+  prisma: PrismaClient,
+  input: {
+    companyId: string;
+    projectId: string;
+    performedById: string;
+    approvedById?: string | null;
+  },
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const project = await tx.project.findFirst({
+        where: { id: input.projectId, companyId: input.companyId, deletedAt: null },
+        include: { company: true },
+      });
+      if (!project) throw new Error("NOT_FOUND");
+      assertProjectsCompany(project.company);
+
+      const liveDispatches = await tx.projectDispatch.count({
+        where: { projectId: project.id, status: { not: ProjectDispatchStatus.CANCELLED } },
+      });
+      if (liveDispatches > 0) throw new Error("PROJECT_HAS_DISPATCHES");
+
+      if (project.status === ProjectStatus.DROPPED && !input.approvedById) {
+        throw new Error("SUPER_ADMIN_APPROVAL_REQUIRED");
+      }
+
+      const deleted = await tx.project.update({
+        where: { id: project.id },
+        data: { deletedAt: new Date(), updatedById: input.performedById },
+        select: { id: true, projectNo: true },
+      });
+
+      await writeAuditLogTx(tx, {
+        tableName: "projects",
+        recordId: project.id,
+        action: "CANCEL",
+        oldValue: { status: project.status, projectNo: project.projectNo },
+        newValue: { deletedAt: "soft", approvedById: input.approvedById ?? null },
+        performedBy: input.performedById,
+        companyId: input.companyId,
+        reference: project.projectNo,
+      });
+
+      return deleted;
     },
     { maxWait: 10_000, timeout: 60_000 },
   );

@@ -36,19 +36,38 @@ const SERVICE_ERRORS: Record<string, { message: string; status: number }> = {
     message: "Receiver name is required.",
     status: 400,
   },
+  RECEIVER_MOBILE_REQUIRED: {
+    message: "Receiver number is required (10-digit mobile).",
+    status: 400,
+  },
+  MOBILE_INVALID: { message: "Enter a 10-digit mobile number.", status: 400 },
+  LOCATION_REQUIRED: { message: "Location is required.", status: 400 },
   PROJECT_NO_REQUIRED: { message: "Project number is required.", status: 400 },
   CUSTOMER_NAME_REQUIRED: { message: "Customer name is required.", status: 400 },
   PROJECT_NO_EXISTS: {
     message: "A project with this project number already exists.",
     status: 409,
   },
-  APPROVAL_REQUIRED: {
-    message: "This dispatch has more than 10 serials and must be submitted for approval first.",
+  APPROVAL_NOT_REQUIRED: {
+    message: "Project dispatches are confirmed directly. No approval step is needed.",
     status: 400,
   },
-  APPROVAL_NOT_REQUIRED: {
-    message: "This dispatch has 10 or fewer serials — a Projects Manager can confirm it directly.",
+  CANCEL_REQUEST_REQUIRED: {
+    message: "A confirmed dispatch can only be cancelled through a cancel request approved by Super Admin.",
     status: 400,
+  },
+  CANCEL_REASON_REQUIRED: { message: "A reason is required to request cancel.", status: 400 },
+  PROJECT_HAS_OPEN_DRAFT: {
+    message: "Finish or cancel the draft dispatch on this project first.",
+    status: 409,
+  },
+  PROJECT_HAS_DISPATCHES: {
+    message: "This project has dispatches that are not cancelled, so it cannot be deleted.",
+    status: 409,
+  },
+  SUPER_ADMIN_APPROVAL_REQUIRED: {
+    message: "Deleting a Dropped project needs Super Admin approval.",
+    status: 403,
   },
   CANCEL_STOCK_MOVED: {
     message: "Cannot cancel: one or more serials have moved since dispatch. Resolve manually.",

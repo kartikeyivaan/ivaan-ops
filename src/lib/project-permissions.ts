@@ -57,33 +57,49 @@ export function canViewProjectDispatchSerials(userRoles: string[]): boolean {
   return hasRole(userRoles, [...DISPATCH_SERIAL_ROLES]);
 }
 
-/** Warehouse + PM + SA — prepare Simple Project Dispatch drafts / scan serials. */
-const PREPARE_SIMPLE_DISPATCH_ROLES = [
+/**
+ * Project Dispatch channel (PRD v0.3): Documentation Executive, Projects Manager, Super Admin.
+ * Warehouse no longer has access to this channel.
+ */
+const SIMPLE_DISPATCH_ROLES = [
   ROLES.SUPER_ADMIN,
-  ROLES.WAREHOUSE,
+  ROLES.DOCUMENTATION_EXECUTIVE,
   ROLES.PROJECTS_MANAGER,
 ] as const;
 
-/** PM + SA only — confirm, approve large DCs, cancel + restock. */
-const CONFIRM_SIMPLE_DISPATCH_ROLES = [
-  ROLES.SUPER_ADMIN,
-  ROLES.PROJECTS_MANAGER,
-] as const;
+/** Only Super Admin decides cancel requests and approves deleting a Dropped project. */
+const SIMPLE_DISPATCH_APPROVER_ROLES = [ROLES.SUPER_ADMIN] as const;
 
 export function canPrepareSimpleProjectDispatch(userRoles: string[]): boolean {
-  return hasRole(userRoles, [...PREPARE_SIMPLE_DISPATCH_ROLES]);
+  return hasRole(userRoles, [...SIMPLE_DISPATCH_ROLES]);
 }
 
 export function canConfirmSimpleProjectDispatch(userRoles: string[]): boolean {
-  return hasRole(userRoles, [...CONFIRM_SIMPLE_DISPATCH_ROLES]);
+  return hasRole(userRoles, [...SIMPLE_DISPATCH_ROLES]);
 }
 
+/** Request cancel of a confirmed DC, or cancel a draft. */
 export function canCancelSimpleProjectDispatch(userRoles: string[]): boolean {
-  return hasRole(userRoles, [...CONFIRM_SIMPLE_DISPATCH_ROLES]);
+  return hasRole(userRoles, [...SIMPLE_DISPATCH_ROLES]);
+}
+
+/** Approve or reject a cancel request. Any Super Admin, including the requester. */
+export function canDecideSimpleProjectDispatchCancel(userRoles: string[]): boolean {
+  return hasRole(userRoles, [...SIMPLE_DISPATCH_APPROVER_ROLES]);
+}
+
+/** Active / Complete / Dropped switch and project edit/delete. */
+export function canManageSimpleProjectStatus(userRoles: string[]): boolean {
+  return hasRole(userRoles, [...SIMPLE_DISPATCH_ROLES]);
+}
+
+/** Deleting a Dropped project requires Super Admin approval. */
+export function canApproveSimpleProjectDelete(userRoles: string[]): boolean {
+  return hasRole(userRoles, [...SIMPLE_DISPATCH_APPROVER_ROLES]);
 }
 
 export function canCreateMinimalProject(userRoles: string[]): boolean {
-  return hasRole(userRoles, [...PREPARE_SIMPLE_DISPATCH_ROLES]);
+  return hasRole(userRoles, [...SIMPLE_DISPATCH_ROLES]);
 }
 
 const CLOSE_PROJECT_ROLES = [ROLES.SUPER_ADMIN, ROLES.PROJECTS_MANAGER] as const;

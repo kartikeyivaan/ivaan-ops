@@ -19,12 +19,13 @@ import {
   serialsPerEntryLimitMessage,
 } from "@/lib/inventory";
 import { parseApiJson } from "@/lib/api-response";
-import { SIMPLE_PROJECT_DISPATCH_LARGE_THRESHOLD } from "@/lib/simple-project-dispatch";
 
 type ProjectRef = {
   id: string;
   projectNo: string;
   customerName: string;
+  customerMobile?: string;
+  siteAddress?: string;
   status: string;
 };
 
@@ -45,19 +46,25 @@ type ProductGroup = {
   serials: AcceptedSerial[];
 };
 
+const MOBILE_PATTERN = /^\d{10}$/;
+
 export function SimpleProjectDispatchForm() {
   const router = useRouter();
-  const [projectNoQuery, setProjectNoQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<ProjectRef[]>([]);
+  const [searched, setSearched] = useState(false);
   const [project, setProject] = useState<ProjectRef | null>(null);
-  const [lookupMessage, setLookupMessage] = useState("");
   const [showCreate, setShowCreate] = useState(false);
-  const [newCustomerName, setNewCustomerName] = useState("");
   const [newProjectNo, setNewProjectNo] = useState("");
+  const [newCustomerName, setNewCustomerName] = useState("");
+  const [newMobile, setNewMobile] = useState("");
+  const [newLocation, setNewLocation] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [serials, setSerials] = useState<AcceptedSerial[]>([]);
   const [invalidSerials, setInvalidSerials] = useState<InvalidSerial[]>([]);
   const [duplicatesRemoved, setDuplicatesRemoved] = useState<string[]>([]);
   const [receiverName, setReceiverName] = useState("");
+  const [receiverMobile, setReceiverMobile] = useState("");
   const [remarks, setRemarks] = useState("");
   const [error, setError] = useState("");
   const [lookingUp, setLookingUp] = useState(false);
@@ -89,43 +96,52 @@ export function SimpleProjectDispatchForm() {
     ? `Projects Dispatch - ${project.projectNo} - ${project.customerName}`
     : "Projects Dispatch";
 
-  async function lookupProject() {
+  async function searchProjects() {
     setError("");
-    setLookupMessage("");
-    setShowCreate(false);
-    const projectNo = projectNoQuery.trim();
-    if (!projectNo) {
-      setError("Enter a project number.");
-      return;
-    }
+    setSearched(true);
+    const q = searchQuery.trim();
     const response = await fetch(
-      `/api/projects/minimal?projectNo=${encodeURIComponent(projectNo)}`,
+      `/api/simple-project-dispatch-projects${q ? `?q=${encodeURIComponent(q)}` : ""}`,
     );
     const data = await parseApiJson(response);
-    if (response.status === 404) {
-      setProject(null);
-      setShowCreate(true);
-      setNewProjectNo(projectNo);
-      setLookupMessage("Project not found. Create it below.");
-      return;
-    }
     if (!response.ok) {
-      setError(data.message ?? "Unable to find project.");
+      setError(data.message ?? "Unable to search projects.");
       return;
     }
-    setProject(data as ProjectRef);
-    setLookupMessage(`Matched ${data.projectNo} — ${data.customerName}`);
+    setSearchResults((data.projects ?? []) as ProjectRef[]);
+  }
+
+  function selectProject(row: ProjectRef) {
+    setProject(row);
+    setSearchResults([]);
+    setShowCreate(false);
+    setError("");
   }
 
   async function createProject() {
     setError("");
+    const projectNo = newProjectNo.trim();
+    if (!projectNo || !newCustomerName.trim()) {
+      setError("Register number and customer name are required.");
+      return;
+    }
+    if (!MOBILE_PATTERN.test(newMobile.trim())) {
+      setError("Enter a 10-digit customer mobile number.");
+      return;
+    }
+    if (!newLocation.trim()) {
+      setError("Location is required.");
+      return;
+    }
     setLoading(true);
     const response = await fetch("/api/projects/minimal", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        projectNo: newProjectNo.trim() || projectNoQuery.trim(),
+        projectNo,
         customerName: newCustomerName.trim(),
+        customerMobile: newMobile.trim(),
+        siteAddress: newLocation.trim(),
       }),
     });
     const data = await parseApiJson(response);
@@ -134,9 +150,7 @@ export function SimpleProjectDispatchForm() {
       setError(data.message ?? "Unable to create project.");
       return;
     }
-    setProject(data as ProjectRef);
-    setShowCreate(false);
-    setLookupMessage(`Created ${data.projectNo} — ${data.customerName}`);
+    selectProject(data as ProjectRef);
   }
 
   async function validateSerials(rawNumbers: string[]): Promise<{
@@ -226,7 +240,8 @@ export function SimpleProjectDispatchForm() {
     setSerials((current) => current.filter((row) => row.id !== serialId));
   }
 
-  async function saveDraftAndMaybeConfirm(action: "save" | "submit" | "confirm") {
+  /** Save as draft, or confirm (which removes the serials from stock). */
+  async function saveOrConfirm(action: "save" | "confirm") {
     if (!project) {
       setError("Select or create a project first.");
       return;
@@ -235,9 +250,15 @@ export function SimpleProjectDispatchForm() {
       setError("Add at least one valid serial number.");
       return;
     }
-    if ((action === "confirm" || action === "submit") && !receiverName.trim()) {
-      setError("Receiver name is required.");
-      return;
+    if (action === "confirm") {
+      if (!receiverName.trim()) {
+        setError("Receiver name is required.");
+        return;
+      }
+      if (!MOBILE_PATTERN.test(receiverMobile.trim())) {
+        setError("Enter a 10-digit receiver number.");
+        return;
+      }
     }
 
     setLoading(true);
@@ -245,7 +266,8 @@ export function SimpleProjectDispatchForm() {
 
     const payload = {
       projectId: project.id,
-      receiverName: receiverName.trim(),
+      receiverName: receiverName.trim() || undefined,
+      receiverMobile: receiverMobile.trim() || undefined,
       remarks: remarks.trim() || undefined,
       serials: serials.map((row) => ({ serialId: row.id, productId: row.productId })),
     };
@@ -262,55 +284,33 @@ export function SimpleProjectDispatchForm() {
       return;
     }
 
-    if (action === "save") {
-      setLoading(false);
-      router.push(`/projects/dispatch/${created.id}`);
-      return;
-    }
-
-    if (action === "submit") {
-      const submitResponse = await fetch(
-        `/api/simple-project-dispatches/${created.id}/submit-approval`,
+    if (action === "confirm") {
+      const confirmResponse = await fetch(
+        `/api/simple-project-dispatches/${created.id}/confirm`,
         { method: "POST" },
       );
-      const submitted = await parseApiJson(submitResponse);
+      const confirmed = await parseApiJson(confirmResponse);
       setLoading(false);
-      if (!submitResponse.ok) {
-        setError(submitted.message ?? "Unable to submit for approval.");
-        router.push(`/projects/dispatch/${created.id}`);
-        return;
+      if (!confirmResponse.ok) {
+        setError(confirmed.message ?? "Unable to confirm dispatch.");
       }
-      router.push(`/projects/dispatch/${created.id}`);
-      return;
-    }
-
-    const confirmResponse = await fetch(
-      `/api/simple-project-dispatches/${created.id}/confirm`,
-      { method: "POST" },
-    );
-    const confirmed = await parseApiJson(confirmResponse);
-    setLoading(false);
-    if (!confirmResponse.ok) {
-      setError(confirmed.message ?? "Unable to confirm dispatch.");
-      router.push(`/projects/dispatch/${created.id}`);
-      return;
+    } else {
+      setLoading(false);
     }
     router.push(`/projects/dispatch/${created.id}`);
   }
-
-  const isLarge = serials.length > SIMPLE_PROJECT_DISPATCH_LARGE_THRESHOLD;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
-            Simple Project Dispatch
+            Project Dispatch
           </p>
           <h1 className="text-2xl font-bold text-slate-900">{heading}</h1>
           <p className="text-sm text-slate-500">
-            Paste or scan serials from any warehouse. Confirm removes them from inventory via
-            Projects WH.
+            Search an active project, scan serials from any company, then confirm. Confirmed serials
+            leave inventory.
           </p>
         </div>
         <Button variant="outline" asChild>
@@ -329,57 +329,116 @@ export function SimpleProjectDispatchForm() {
 
       <Card>
         <CardHeader>
-          <CardTitle>1. Project Number</CardTitle>
+          <CardTitle>1. Select project</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex-1 space-y-2">
-              <Label htmlFor="projectNo">Project Number (from physical register)</Label>
-              <Input
-                id="projectNo"
-                value={projectNoQuery}
-                onChange={(event) => setProjectNoQuery(event.target.value)}
-                placeholder="e.g. ISE-PRJ-26-27-00012"
-              />
-            </div>
-            <Button type="button" onClick={lookupProject}>
-              Match
-            </Button>
-          </div>
-          {lookupMessage ? <p className="text-sm text-slate-600">{lookupMessage}</p> : null}
-          {showCreate ? (
-            <div className="space-y-3 rounded-lg border border-dashed border-slate-300 p-4">
-              <p className="text-sm font-medium text-slate-800">Create project</p>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="newProjectNo">Project Number</Label>
-                  <Input
-                    id="newProjectNo"
-                    value={newProjectNo}
-                    onChange={(event) => setNewProjectNo(event.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="newCustomerName">Customer Name</Label>
-                  <Input
-                    id="newCustomerName"
-                    value={newCustomerName}
-                    onChange={(event) => setNewCustomerName(event.target.value)}
-                  />
-                </div>
-              </div>
-              <Button type="button" onClick={createProject} disabled={loading}>
-                <Plus className="h-4 w-4" />
-                Create project
+          {project ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm">
+              <span>
+                <span className="font-medium">{project.projectNo}</span> · {project.customerName}
+                {project.customerMobile ? ` · ${project.customerMobile}` : ""}
+                {project.siteAddress ? ` · ${project.siteAddress}` : ""}
+              </span>
+              <Button type="button" variant="outline" onClick={() => setProject(null)}>
+                Change
               </Button>
             </div>
-          ) : null}
+          ) : (
+            <>
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="flex-1 space-y-2">
+                  <Label htmlFor="projectSearch">Register number, customer name or mobile</Label>
+                  <Input
+                    id="projectSearch"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void searchProjects();
+                      }
+                    }}
+                    placeholder="Search active projects"
+                  />
+                </div>
+                <Button type="button" onClick={searchProjects}>
+                  Search
+                </Button>
+              </div>
+              {searched && searchResults.length === 0 ? (
+                <p className="text-sm text-slate-600">No active project found.</p>
+              ) : null}
+              {searchResults.length > 0 ? (
+                <ul className="divide-y divide-slate-200 rounded-lg border border-slate-200">
+                  {searchResults.map((row) => (
+                    <li key={row.id} className="flex items-center justify-between gap-2 px-4 py-2 text-sm">
+                      <span>
+                        <span className="font-medium">{row.projectNo}</span> · {row.customerName}
+                        {row.customerMobile ? ` · ${row.customerMobile}` : ""}
+                        {row.siteAddress ? ` · ${row.siteAddress}` : ""}
+                      </span>
+                      <Button type="button" variant="outline" onClick={() => selectProject(row)}>
+                        Select
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <Button type="button" variant="outline" onClick={() => setShowCreate((v) => !v)}>
+                <Plus className="h-4 w-4" />
+                Create new project
+              </Button>
+              {showCreate ? (
+                <div className="space-y-3 rounded-lg border border-dashed border-slate-300 p-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="newProjectNo">Register number</Label>
+                      <Input
+                        id="newProjectNo"
+                        value={newProjectNo}
+                        onChange={(event) => setNewProjectNo(event.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="newCustomerName">Customer name</Label>
+                      <Input
+                        id="newCustomerName"
+                        value={newCustomerName}
+                        onChange={(event) => setNewCustomerName(event.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="newMobile">Mobile number</Label>
+                      <Input
+                        id="newMobile"
+                        inputMode="numeric"
+                        value={newMobile}
+                        onChange={(event) => setNewMobile(event.target.value)}
+                        placeholder="10-digit mobile"
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="newLocation">Location</Label>
+                      <Input
+                        id="newLocation"
+                        value={newLocation}
+                        onChange={(event) => setNewLocation(event.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <Button type="button" onClick={createProject} disabled={loading}>
+                    Create and select
+                  </Button>
+                </div>
+              ) : null}
+            </>
+          )}
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle>2. Paste / Scan Serial Numbers</CardTitle>
+          <CardTitle>2. Scan serial numbers</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <textarea
@@ -399,10 +458,7 @@ export function SimpleProjectDispatchForm() {
             >
               {lookingUp ? "Validating…" : "Validate"}
             </Button>
-            <ScanSerialsButton
-              onClick={() => setScannerOpen(true)}
-              disabled={!project}
-            />
+            <ScanSerialsButton onClick={() => setScannerOpen(true)} disabled={!project} />
           </div>
           {duplicatesRemoved.length > 0 ? (
             <p className="text-sm text-amber-700">
@@ -427,7 +483,38 @@ export function SimpleProjectDispatchForm() {
 
       <Card>
         <CardHeader>
-          <CardTitle>3. Validate view</CardTitle>
+          <CardTitle>3. Receiver</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="receiverName">Receiver name</Label>
+            <Input
+              id="receiverName"
+              value={receiverName}
+              onChange={(event) => setReceiverName(event.target.value)}
+              placeholder="Site receiver name"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="receiverMobile">Receiver number</Label>
+            <Input
+              id="receiverMobile"
+              inputMode="numeric"
+              value={receiverMobile}
+              onChange={(event) => setReceiverMobile(event.target.value)}
+              placeholder="10-digit mobile"
+            />
+          </div>
+          <div className="space-y-2 sm:col-span-2">
+            <Label htmlFor="remarks">Remarks (optional)</Label>
+            <Input id="remarks" value={remarks} onChange={(event) => setRemarks(event.target.value)} />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>4. Summary</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           {groups.length === 0 ? (
@@ -435,11 +522,9 @@ export function SimpleProjectDispatchForm() {
           ) : (
             groups.map((group) => (
               <div key={group.productId} className="rounded-lg border border-slate-200 p-4">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <p className="font-medium text-slate-900">
-                    {group.productName} — {group.qty} Qty
-                  </p>
-                </div>
+                <p className="mb-2 font-medium text-slate-900">
+                  {group.productName} — {group.qty} Qty
+                </p>
                 <ul className="space-y-1">
                   {group.serials.map((serial) => (
                     <li
@@ -467,65 +552,26 @@ export function SimpleProjectDispatchForm() {
             ))
           )}
           <p className="text-sm text-slate-600">Total serials: {serials.length}</p>
-          {isLarge ? (
-            <p className="text-sm text-amber-800">
-              More than {SIMPLE_PROJECT_DISPATCH_LARGE_THRESHOLD} serials — Warehouse can submit
-              for approval; Projects Manager / Super Admin confirms.
-            </p>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>4. Receiver</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="receiverName">Receiver Name</Label>
-            <Input
-              id="receiverName"
-              value={receiverName}
-              onChange={(event) => setReceiverName(event.target.value)}
-              placeholder="Site receiver name"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="remarks">Remarks (optional)</Label>
-            <Input
-              id="remarks"
-              value={remarks}
-              onChange={(event) => setRemarks(event.target.value)}
-            />
-          </div>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
               disabled={loading || !project || serials.length === 0}
-              onClick={() => saveDraftAndMaybeConfirm("save")}
+              onClick={() => saveOrConfirm("save")}
             >
               Save draft
             </Button>
-            {isLarge ? (
-              <Button
-                type="button"
-                disabled={loading || !project || serials.length === 0}
-                onClick={() => saveDraftAndMaybeConfirm("submit")}
-              >
-                Submit for approval
-              </Button>
-            ) : null}
             <Button
               type="button"
               disabled={loading || !project || serials.length === 0}
-              onClick={() => saveDraftAndMaybeConfirm("confirm")}
+              onClick={() => saveOrConfirm("confirm")}
             >
-              {isLarge ? "Approve & confirm (PM/SA)" : "Confirm dispatch (PM/SA)"}
+              Confirm dispatch
             </Button>
           </div>
           <p className="text-xs text-slate-500">
-            Warehouse can prepare and submit. Only Projects Manager / Super Admin can confirm.
+            Confirm records the time and your name, and removes the serials from inventory. Cancelling
+            a confirmed DC needs Super Admin approval.
           </p>
         </CardContent>
       </Card>

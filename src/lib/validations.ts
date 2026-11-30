@@ -909,6 +909,8 @@ export const lookupProjectDispatchSerialsSchema = z.object({
 export const createMinimalProjectSchema = z.object({
   projectNo: z.string().trim().min(1).max(64),
   customerName: z.string().trim().min(1).max(200),
+  customerMobile: z.string().trim().regex(/^\d{10}$/, "MOBILE_INVALID"),
+  siteAddress: z.string().trim().min(1).max(300),
 });
 
 export const simpleProjectDispatchSerialSchema = z.object({
@@ -919,12 +921,14 @@ export const simpleProjectDispatchSerialSchema = z.object({
 export const createSimpleProjectDispatchSchema = z.object({
   projectId: z.string().uuid(),
   receiverName: z.string().trim().optional(),
+  receiverMobile: z.string().trim().regex(/^\d{10}$/, "MOBILE_INVALID").optional().or(z.literal("")),
   remarks: z.string().optional(),
   serials: z.array(simpleProjectDispatchSerialSchema).min(1).max(MAX_SERIALS_PER_ENTRY),
 });
 
 export const updateSimpleProjectDispatchSchema = z.object({
   receiverName: z.string().trim().optional(),
+  receiverMobile: z.string().trim().regex(/^\d{10}$/, "MOBILE_INVALID").optional().or(z.literal("")),
   remarks: z.string().optional(),
   serials: z.array(simpleProjectDispatchSerialSchema).min(1).max(MAX_SERIALS_PER_ENTRY),
 });

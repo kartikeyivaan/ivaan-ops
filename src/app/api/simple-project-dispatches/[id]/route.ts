@@ -82,6 +82,7 @@ export async function PATCH(request: Request, context: RouteContext) {
       dispatchId: id,
       performedById: session.user.id,
       receiverName: parsed.data.receiverName,
+      receiverMobile: parsed.data.receiverMobile || undefined,
       remarks: parsed.data.remarks,
       serials: parsed.data.serials,
     });

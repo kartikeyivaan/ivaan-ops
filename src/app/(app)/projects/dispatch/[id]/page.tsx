@@ -3,8 +3,11 @@ import { auth } from "@/lib/auth";
 import { requireProjectsCompany } from "@/lib/company-scope";
 import { SimpleProjectDispatchDetail } from "@/components/projects/simple-project-dispatch-detail";
 import {
+  canApproveSimpleProjectDelete,
   canCancelSimpleProjectDispatch,
   canConfirmSimpleProjectDispatch,
+  canDecideSimpleProjectDispatchCancel,
+  canManageSimpleProjectStatus,
   canPrepareSimpleProjectDispatch,
   canViewProjectDispatches,
 } from "@/lib/project-permissions";
@@ -39,12 +42,15 @@ export default async function SimpleProjectDispatchDetailPage({ params }: PagePr
     notFound();
   }
 
+  const roles = session.user.roles;
   return (
     <SimpleProjectDispatchDetail
       dispatch={dispatch}
-      canConfirm={canConfirmSimpleProjectDispatch(session.user.roles)}
-      canCancel={canCancelSimpleProjectDispatch(session.user.roles)}
-      canPrepare={canPrepareSimpleProjectDispatch(session.user.roles)}
+      canConfirm={canConfirmSimpleProjectDispatch(roles)}
+      canCancel={canCancelSimpleProjectDispatch(roles)}
+      canDecideCancel={canDecideSimpleProjectDispatchCancel(roles)}
+      canManageProject={canManageSimpleProjectStatus(roles)}
+      canApproveDelete={canApproveSimpleProjectDelete(roles)}
     />
   );
 }

@@ -84,6 +84,7 @@ export async function POST(request: Request) {
       projectId: parsed.data.projectId,
       createdById: session.user.id,
       receiverName: parsed.data.receiverName,
+      receiverMobile: parsed.data.receiverMobile || undefined,
       remarks: parsed.data.remarks,
       serials: parsed.data.serials,
     });

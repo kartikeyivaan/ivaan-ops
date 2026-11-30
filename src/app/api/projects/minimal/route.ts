@@ -91,6 +91,8 @@ export async function POST(request: Request) {
       companyCode,
       projectNo: parsed.data.projectNo,
       customerName: parsed.data.customerName,
+      customerMobile: parsed.data.customerMobile,
+      siteAddress: parsed.data.siteAddress,
       createdById: session.user.id,
     });
     return NextResponse.json(project, { status: 201 });

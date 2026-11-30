@@ -577,6 +577,7 @@ enum ProjectStatus {
   PARTIALLY_DISPATCHED
   FULLY_DISPATCHED
   CLOSED
+  DROPPED
 }
 
 enum ProjectMaterialLineSource {
@@ -2231,6 +2232,8 @@ model Project {
   status         ProjectStatus
   closedAt       DateTime?     @map("closed_at")
   closedById     String?       @map("closed_by") @db.Uuid
+  /// Soft delete (Project Dispatch channel). Null = live. Delete is blocked while dispatches are not all CANCELLED.
+  deletedAt      DateTime?     @map("deleted_at")
   createdById    String        @map("created_by") @db.Uuid
   updatedById    String        @map("updated_by") @db.Uuid
   createdAt      DateTime      @default(now()) @map("created_at")
@@ -2307,6 +2310,13 @@ model ProjectDispatch {
   dispatchedAt   DateTime?             @map("dispatched_at")
   signatureData  String?               @map("signature_data")
   remarks        String?
+  /// Cancel workflow (Project Dispatch). IDs are plain user refs, no relation, to keep User untouched.
+  cancelReason      String?   @map("cancel_reason")
+  cancelRequestedBy String?   @map("cancel_requested_by") @db.Uuid
+  cancelRequestedAt DateTime? @map("cancel_requested_at")
+  cancelDecidedBy   String?   @map("cancel_decided_by") @db.Uuid
+  cancelDecidedAt   DateTime? @map("cancel_decided_at")
+  cancelRemarks     String?   @map("cancel_remarks")
   createdById    String                @map("created_by") @db.Uuid
   createdAt      DateTime              @default(now()) @map("created_at")
   updatedAt      DateTime              @updatedAt @map("updated_at")
@@ -2347,6 +2357,9 @@ model ProjectDispatchLineSerial {
   id             String @id @default(uuid()) @db.Uuid
   dispatchLineId String @map("dispatch_line_id") @db.Uuid
   serialId       String @map("serial_id") @db.Uuid
+  /// Where the serial was before auto-transfer into ISE Projects WH. Cancel returns it here.
+  originCompanyId   String? @map("origin_company_id") @db.Uuid
+  originWarehouseId String? @map("origin_warehouse_id") @db.Uuid
 
   dispatchLine ProjectDispatchLine @relation(fields: [dispatchLineId], references: [id], onDelete: Cascade)
   serial       InventorySerial     @relation(fields: [serialId], references: [id])

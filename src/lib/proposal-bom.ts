@@ -20,7 +20,7 @@ export function structureDescription(structureType: ProposalStructureType | stri
     case ProposalStructureType.MONO_RAIL:
       return "Mono Rail GI Structure as per design";
     default:
-      return "Strt Putling 41×41×2mm, Thickness 2mm Galvanized GI Pipe 3 × 1.5\"";
+      return "Galvanized GI Pipe 3\" × 1.5\", Structure Purling 41mm x 41mm";
   }
 }
 
@@ -99,6 +99,11 @@ export function calculateStructureCapacity(
   return panelCount + futureStructurePanels;
 }
 
+/** Module wattage is always quoted as a minimum: "570 Wp" → "570+ Wp". */
+function withPlusWattage(label: string): string {
+  return label.replace(/(\d+)(?:\s*\+)?(\s*Wp)\b\+?/gi, "$1+$2");
+}
+
 export function formatDcrPanelLabel(panelWp: number): string {
   return `Waaree ${panelWp}+Wp DCR`;
 }
@@ -123,7 +128,7 @@ export function formatNdcrPanelTechnology(
 ): string {
   const name = moduleDisplayName?.trim();
   if (name) {
-    return name.replace(/\s+modules$/i, "").trim();
+    return withPlusWattage(name.replace(/\s+modules$/i, "").trim());
   }
   return `Waaree NDCR Bi-${panelWp}+Wp`;
 }
@@ -147,7 +152,7 @@ export function formatQuoteCardPanelLine(input: {
 }): string {
   if (input.ndcrComplete) {
     const label = input.moduleDisplayName?.trim()
-      ? input.moduleDisplayName.trim()
+      ? withPlusWattage(input.moduleDisplayName.trim())
       : `Waaree ${input.panelWp}+Wp`;
     return `NDCR: ${label} × ${input.panelCount}`;
   }
@@ -198,7 +203,7 @@ export function buildProposalBom(input: {
   const totalDcrPanels = input.panelCount + input.dcrAdditionalPanels;
 
   if (input.ndcrComplete) {
-    const capacityLabel = input.panelWp > 0 ? `${input.panelWp}Wp` : "—";
+    const capacityLabel = input.panelWp > 0 ? `${input.panelWp}+Wp` : "—";
     lines.push({
       sr: 1,
       item: "Solar PV Module",
@@ -214,7 +219,7 @@ export function buildProposalBom(input: {
       item: "Solar PV Module",
       description: formatNdcrPanelModuleDescription(input.panelWp, input.moduleDisplayName),
       qty: String(totalDcrPanels),
-      capacity: input.panelWp > 0 ? `${input.panelWp}Wp` : "—",
+      capacity: input.panelWp > 0 ? `${input.panelWp}+Wp` : "—",
       make: input.moduleMake?.trim() || "Waaree",
     });
   } else {
@@ -223,7 +228,7 @@ export function buildProposalBom(input: {
       item: "Solar PV Module",
       description: formatDcrPanelModuleDescription(input.panelWp),
       qty: String(totalDcrPanels),
-      capacity: `${input.panelWp}Wp+`,
+      capacity: `${input.panelWp}+Wp`,
       make: "Waaree",
     });
   }
@@ -232,9 +237,9 @@ export function buildProposalBom(input: {
     lines.push({
       sr: 1,
       item: "",
-      description: `Waaree NDCR Bi-${input.ndcrPanelWp}Wp+ Modules`,
+      description: `Waaree NDCR Bi-${input.ndcrPanelWp}+Wp Modules`,
       qty: String(input.ndcrAdditionalPanels),
-      capacity: `${input.ndcrPanelWp}Wp+`,
+      capacity: `${input.ndcrPanelWp}+Wp`,
       make: "Waaree",
       isModuleVariant: true,
     });

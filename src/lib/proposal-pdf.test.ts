@@ -81,6 +81,26 @@ describe("proposal bom", () => {
     expect(bom[0]?.description).toContain("610");
   });
 
+  it("adds + to the wattage of a selected module in description and capacity", () => {
+    const bom = buildProposalBom({
+      panelWp: 570,
+      panelCount: 6,
+      systemKw: 3.4,
+      dcrAdditionalPanels: 0,
+      ndcrAdditionalPanels: 0,
+      ndcrPanelWp: 580,
+      inverterBrand: "Polycab",
+      inverterKw: 3,
+      connectionPhase: "SINGLE_PHASE",
+      structureType: "CUSTOM_FABRICATED",
+      moduleDisplayName: "Modules - Waaree - TOPCon DCR - 570 Wp",
+      moduleMake: "Waaree",
+    });
+
+    expect(bom[0]?.description).toBe("Modules - Waaree - TOPCon DCR - 570+ Wp Modules");
+    expect(bom[0]?.capacity).toBe("570+Wp");
+  });
+
   it("includes separate DCR and NDCR module rows", () => {
     const bom = buildProposalBom({
       panelWp: 570,
@@ -100,7 +120,7 @@ describe("proposal bom", () => {
     expect(moduleLines[0]?.description).toBe(
       "Waaree TOPCON DCR Bi-570+Wp Modules",
     );
-    expect(moduleLines[1]?.description).toContain("NDCR Bi-580Wp+");
+    expect(moduleLines[1]?.description).toContain("NDCR Bi-580+Wp");
   });
 
   it("uses selected NDCR module qty for complete NDCR packages", () => {
@@ -139,8 +159,8 @@ describe("proposal bom", () => {
       moduleMake: "Waaree",
     });
 
-    expect(bom[0]?.description).toBe("Waaree 585Wp TOPCon NDCR Bifacial Modules");
-    expect(bom[0]?.capacity).toBe("585Wp");
+    expect(bom[0]?.description).toBe("Waaree 585+Wp TOPCon NDCR Bifacial Modules");
+    expect(bom[0]?.capacity).toBe("585+Wp");
     expect(bom[0]?.qty).toBe("18");
     expect(bom[0]?.make).toBe("Waaree");
   });
@@ -255,7 +275,7 @@ describe("proposal bom", () => {
         ndcrAdditionalPanels: 0,
         moduleDisplayName: "Waaree 580Wp NDCR",
       }),
-    ).toBe("NDCR: Waaree 580Wp NDCR × 18");
+    ).toBe("NDCR: Waaree 580+Wp NDCR × 18");
   });
 });
 

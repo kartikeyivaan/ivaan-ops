@@ -94,6 +94,7 @@ export default async function EditProformaInvoicePage({ params }: PageProps) {
         productId: item.product.id,
         qty: String(item.qty),
         rate: String(item.rate),
+        dispatchedQty: item.dispatchedQty,
       }))}
     />
   );

@@ -119,7 +119,100 @@ export function canEditProformaInvoice(input: {
   hasPendingEdit?: boolean;
 }): boolean {
   if (input.hasPendingEdit) return false;
-  return input.status === "DRAFT" || input.status === "ISSUED";
+  return (
+    input.status === "DRAFT" ||
+    input.status === "ISSUED" ||
+    input.status === "PARTIALLY_DISPATCHED"
+  );
+}
+
+export type PiEditExistingLine = {
+  id: string;
+  productId: string;
+  dispatchedQty: number;
+};
+
+export type PiEditPlan = {
+  /** Existing items kept (updated in place so dispatch history stays linked). */
+  updates: Array<{ itemId: string; proposedIndex: number }>;
+  /** Existing items with nothing dispatched that the edit drops. */
+  deleteItemIds: string[];
+  /** Proposed lines with no existing item (brand-new line items). */
+  createProposedIndexes: number[];
+};
+
+const QTY_EPSILON = 1e-9;
+
+/**
+ * Match proposed edit lines to existing PI items per product and enforce that
+ * dispatched quantity is never reduced or removed.
+ *
+ * Throws `QTY_BELOW_DISPATCHED|<productId>|<dispatched>` when a kept line would
+ * fall below what is already dispatched, or `DISPATCHED_LINE_REMOVED|<productId>`
+ * when a line with dispatched qty is dropped.
+ */
+export function planPiEditLines(
+  existing: readonly PiEditExistingLine[],
+  proposed: readonly { productId: string; qty: number }[],
+): PiEditPlan {
+  const plan: PiEditPlan = { updates: [], deleteItemIds: [], createProposedIndexes: [] };
+  const productIds = new Set([
+    ...existing.map((item) => item.productId),
+    ...proposed.map((line) => line.productId),
+  ]);
+
+  for (const productId of productIds) {
+    // Biggest dispatched pairs with biggest proposed qty so a valid edit never trips the floor.
+    const items = existing
+      .filter((item) => item.productId === productId)
+      .sort((a, b) => b.dispatchedQty - a.dispatchedQty);
+    const lines = proposed
+      .map((line, index) => ({ ...line, index }))
+      .filter((line) => line.productId === productId)
+      .sort((a, b) => b.qty - a.qty);
+
+    const paired = Math.min(items.length, lines.length);
+    for (let i = 0; i < paired; i += 1) {
+      const item = items[i]!;
+      const line = lines[i]!;
+      if (line.qty + QTY_EPSILON < item.dispatchedQty) {
+        throw new Error(`QTY_BELOW_DISPATCHED|${productId}|${item.dispatchedQty}`);
+      }
+      plan.updates.push({ itemId: item.id, proposedIndex: line.index });
+    }
+    for (const item of items.slice(paired)) {
+      if (item.dispatchedQty > QTY_EPSILON) {
+        throw new Error(`DISPATCHED_LINE_REMOVED|${productId}`);
+      }
+      plan.deleteItemIds.push(item.id);
+    }
+    for (const line of lines.slice(paired)) {
+      plan.createProposedIndexes.push(line.index);
+    }
+  }
+  return plan;
+}
+
+/**
+ * Extra qty per product the edit asks for beyond what the PI already holds
+ * (new lines and qty increases). These need a fresh booking.
+ */
+export function piEditAddedQtyByProduct(
+  existing: readonly { productId: string; qty: number }[],
+  proposed: readonly { productId: string; qty: number }[],
+): Map<string, number> {
+  const totals = new Map<string, number>();
+  for (const line of proposed) {
+    totals.set(line.productId, (totals.get(line.productId) ?? 0) + line.qty);
+  }
+  for (const item of existing) {
+    totals.set(item.productId, (totals.get(item.productId) ?? 0) - item.qty);
+  }
+  const added = new Map<string, number>();
+  for (const [productId, delta] of totals) {
+    if (delta > QTY_EPSILON) added.set(productId, delta);
+  }
+  return added;
 }
 
 /** Booked stock must be released before lines can change. */

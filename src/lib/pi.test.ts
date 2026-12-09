@@ -30,6 +30,8 @@ import {
   needsEarlyDispatchTodayApproval,
   PAYMENT_OUTSTANDING_TOLERANCE_INR,
   resolveBookingRequirement,
+  planPiEditLines,
+  piEditAddedQtyByProduct,
 } from "@/lib/proforma-invoices";
 import {
   canApproveBooking,
@@ -139,7 +141,11 @@ describe("proforma invoice calculations", () => {
     ).toBe(true);
     expect(canEditProformaInvoice({ status: "BOOKED" })).toBe(false);
     expect(canEditProformaInvoice({ status: "PENDING_BOOKING" })).toBe(false);
-    expect(canEditProformaInvoice({ status: "PARTIALLY_DISPATCHED" })).toBe(false);
+    expect(canEditProformaInvoice({ status: "PARTIALLY_DISPATCHED" })).toBe(true);
+    expect(
+      canEditProformaInvoice({ status: "PARTIALLY_DISPATCHED", hasPendingEdit: true }),
+    ).toBe(false);
+    expect(canEditProformaInvoice({ status: "FULLY_DISPATCHED" })).toBe(false);
     expect(canEditProformaInvoice({ status: "CANCELLED" })).toBe(false);
     expect(canEditProformaInvoice({ status: "DRAFT", hasPendingEdit: true })).toBe(false);
   });
@@ -601,5 +607,61 @@ describe("booking day net available check", () => {
       earliestAvailableDate: null,
       daysUntilAvailable: null,
     });
+  });
+});
+
+describe("partially dispatched PI edit rules", () => {
+  const existing = [{ id: "i1", productId: "dcr580", dispatchedQty: 36 }];
+
+  it("blocks reducing a line below its dispatched qty", () => {
+    expect(() => planPiEditLines(existing, [{ productId: "dcr580", qty: 35 }])).toThrow(
+      "QTY_BELOW_DISPATCHED|dcr580|36",
+    );
+  });
+
+  it("allows reducing to exactly the dispatched qty and adding a new product", () => {
+    const plan = planPiEditLines(existing, [
+      { productId: "dcr580", qty: 36 },
+      { productId: "dcr585", qty: 36 },
+    ]);
+    expect(plan.updates).toEqual([{ itemId: "i1", proposedIndex: 0 }]);
+    expect(plan.createProposedIndexes).toEqual([1]);
+    expect(plan.deleteItemIds).toEqual([]);
+  });
+
+  it("blocks removing or swapping a dispatched line", () => {
+    expect(() => planPiEditLines(existing, [{ productId: "dcr585", qty: 72 }])).toThrow(
+      "DISPATCHED_LINE_REMOVED|dcr580",
+    );
+  });
+
+  it("lets undispatched lines of a multi-line PI be edited or dropped", () => {
+    const plan = planPiEditLines(
+      [
+        { id: "i1", productId: "a", dispatchedQty: 10 },
+        { id: "i2", productId: "b", dispatchedQty: 0 },
+      ],
+      [{ productId: "a", qty: 20 }],
+    );
+    expect(plan.updates).toEqual([{ itemId: "i1", proposedIndex: 0 }]);
+    expect(plan.deleteItemIds).toEqual(["i2"]);
+  });
+
+  it("reports only increases and new lines as needing fresh booking", () => {
+    const added = piEditAddedQtyByProduct(
+      [
+        { productId: "a", qty: 72 },
+        { productId: "b", qty: 10 },
+      ],
+      [
+        { productId: "a", qty: 60 },
+        { productId: "b", qty: 15 },
+        { productId: "c", qty: 36 },
+      ],
+    );
+    expect([...added.entries()]).toEqual([
+      ["b", 5],
+      ["c", 36],
+    ]);
   });
 });

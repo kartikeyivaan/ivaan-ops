@@ -30,6 +30,8 @@ type LineDraft = {
   productId: string;
   qty: string;
   rate: string;
+  /** Units already dispatched on this line (edit of a partially dispatched PI). */
+  dispatchedQty?: number;
 };
 
 export function ProformaInvoiceForm({
@@ -132,6 +134,15 @@ export function ProformaInvoiceForm({
 
   async function handleSubmit(saveAsDraft: boolean) {
     setError("");
+    const belowDispatched = lines.find(
+      (line) => (line.dispatchedQty ?? 0) > 0 && Number(line.qty) < (line.dispatchedQty ?? 0),
+    );
+    if (belowDispatched) {
+      setError(
+        `Quantity cannot be reduced below the ${belowDispatched.dispatchedQty} units already dispatched.`,
+      );
+      return;
+    }
     setLoading(true);
 
     const payload = {
@@ -241,6 +252,8 @@ export function ProformaInvoiceForm({
         <CardContent className="space-y-4">
           {lines.map((line, index) => {
             const product = products.find((item) => item.id === line.productId);
+            const dispatched = line.dispatchedQty ?? 0;
+            const hasDispatch = dispatched > 0;
             return (
               <div key={index} className="grid gap-3 rounded-md border p-4 md:grid-cols-5">
                 <div className="space-y-2 md:col-span-2">
@@ -248,6 +261,7 @@ export function ProformaInvoiceForm({
                   <select
                     value={line.productId}
                     onChange={(event) => handleProductChange(index, event.target.value)}
+                    disabled={hasDispatch}
                     className="flex h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"
                   >
                     {products.map((item) => (
@@ -261,11 +275,16 @@ export function ProformaInvoiceForm({
                   <Label>Qty</Label>
                   <Input
                     type="number"
-                    min="0"
+                    min={hasDispatch ? String(dispatched) : "0"}
                     step="any"
                     value={line.qty}
                     onChange={(event) => updateLine(index, { qty: event.target.value })}
                   />
+                  {hasDispatch ? (
+                    <p className="text-xs text-amber-700">
+                      {dispatched} dispatched - qty cannot go below this.
+                    </p>
+                  ) : null}
                 </div>
                 <div className="space-y-2">
                   <Label>Rate ({product ? formatPricingType(product.pricingType) : ""})</Label>
@@ -290,7 +309,7 @@ export function ProformaInvoiceForm({
                       ₹{(computedLines[index]?.lineTotal ?? 0).toLocaleString("en-IN")}
                     </p>
                   </div>
-                  {lines.length > 1 ? (
+                  {lines.length > 1 && !hasDispatch ? (
                     <Button type="button" variant="ghost" size="sm" onClick={() => removeLine(index)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>

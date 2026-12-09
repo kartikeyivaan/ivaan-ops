@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
 import { canApprovePiEdit } from "@/lib/pi-permissions";
-import { approveProformaInvoiceEditByRequestId } from "@/lib/pi-service";
+import { approveProformaInvoiceEditByRequestId, describePiEditError } from "@/lib/pi-service";
 import { prisma } from "@/lib/prisma";
 import { approvePiCancelSchema } from "@/lib/validations";
 import { requireApprovalCompany } from "@/lib/session";
@@ -42,6 +42,10 @@ export async function POST(request: Request, context: RouteContext) {
     return NextResponse.json(pi);
   } catch (error) {
     if (error instanceof Error) {
+      const editError = describePiEditError(error.message);
+      if (editError) {
+        return errorResponse(editError.code, editError.message, editError.status, editError.details);
+      }
       if (error.message === "NOT_FOUND") {
         return errorResponse("NOT_FOUND", "PI edit request not found.", 404);
       }

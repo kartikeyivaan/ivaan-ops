@@ -84,6 +84,8 @@ import {
   isReadyForDispatch,
   maxPaymentAmountOnEdit,
   needsEarlyDispatchTodayApproval,
+  piEditAddedQtyByProduct,
+  planPiEditLines,
   resolveBookingRequirement,
   toDateOnly,
 } from "@/lib/proforma-invoices";
@@ -556,6 +558,274 @@ function piEditMatchesCurrent(
   );
 }
 
+type PiEditFreshBooking = {
+  warehouseId: string;
+  quantitiesByProduct: Map<
+    string,
+    { qty: number; serialTracking: boolean; displayName: string }
+  >;
+  coverage: BookingStockCoverage;
+  usingCrossCompanyShortfall: boolean;
+  dispatchMinString: string;
+  dispatchMaxString: string;
+};
+
+type PiEditDecimal = { toNumber(): number } | number | string;
+
+/**
+ * Partially dispatched PI edits that add qty (new line or qty increase) need a
+ * fresh booking for the extra units. Runs the stock check before anything is
+ * written; throws the usual projected-stock error when nothing can cover it.
+ */
+async function prepareFreshBookingForPiEdit(
+  prisma: PrismaClient,
+  input: {
+    companyId: string;
+    pi: {
+      status: ProformaInvoiceStatus;
+      warehouseId: string | null;
+      requiredDispatchMaxDate: Date | null;
+      items: Array<{ productId: string; qty: PiEditDecimal }>;
+    };
+    proposedLines: Array<{ productId: string; qty: number }>;
+  },
+): Promise<PiEditFreshBooking | null> {
+  if (input.pi.status !== ProformaInvoiceStatus.PARTIALLY_DISPATCHED) return null;
+
+  const added = piEditAddedQtyByProduct(
+    input.pi.items.map((item) => ({
+      productId: item.productId,
+      qty: decimalToNumber(item.qty as Parameters<typeof decimalToNumber>[0]),
+    })),
+    input.proposedLines,
+  );
+  if (added.size === 0) return null;
+  if (!input.pi.warehouseId) throw new Error("WAREHOUSE_REQUIRED");
+
+  const products = await prisma.product.findMany({
+    where: { id: { in: [...added.keys()] } },
+    include: { category: true },
+  });
+  const fulfillmentLines = await explodeItemsForFulfillment(
+    prisma,
+    products.map((product) => ({
+      productId: product.id,
+      qty: added.get(product.id) ?? 0,
+      serialTracking: product.serialTracking,
+      displayName: product.displayName,
+      categoryName: product.category.name,
+    })),
+  );
+  const quantitiesByProduct = mergeFulfillmentQuantities(fulfillmentLines);
+
+  const dispatchMinString = new Date().toISOString().slice(0, 10);
+  const committedMax = input.pi.requiredDispatchMaxDate
+    ? input.pi.requiredDispatchMaxDate.toISOString().slice(0, 10)
+    : dispatchMinString;
+  const dispatchMaxString = committedMax > dispatchMinString ? committedMax : dispatchMinString;
+
+  const coverage = await assessBookingStockCoverage(prisma, {
+    companyId: input.companyId,
+    warehouseId: input.pi.warehouseId,
+    quantitiesByProduct,
+    dispatchMinString,
+    dispatchMaxString,
+    checkDateString: dispatchMinString,
+  });
+  const decision = resolveBookingStockDecision({
+    shortages: coverage.shortages,
+    coveringCompanyCodes: coverage.coveringCompanyCodes,
+    allowCrossCompanyShortfall: true,
+  });
+  if (decision === "UNAVAILABLE") {
+    throw new Error(encodeInsufficientProjectedStockError(coverage.shortages[0]!));
+  }
+
+  return {
+    warehouseId: input.pi.warehouseId,
+    quantitiesByProduct,
+    coverage,
+    usingCrossCompanyShortfall: coverage.shortages.length > 0,
+    dispatchMinString,
+    dispatchMaxString,
+  };
+}
+
+async function applyPartialDispatchPiEditTx(
+  tx: Prisma.TransactionClient,
+  input: {
+    companyId: string;
+    pi: {
+      id: string;
+      piNo: string;
+      status: ProformaInvoiceStatus;
+      customerId: string;
+      totalValue: PiEditDecimal;
+      items: Array<{
+        id: string;
+        productId: string;
+        qty: PiEditDecimal;
+        dispatchedQty: PiEditDecimal;
+        dispatchTodayPlannedQty: PiEditDecimal | null;
+      }>;
+    };
+    performedById: string;
+    notes: string | null;
+    builtLines: Array<{
+      productId: string;
+      qty: number;
+      rate: number;
+      gstRate: number;
+      lineTotal: number;
+    }>;
+    totalValue: number;
+    freshBooking: PiEditFreshBooking | null;
+  },
+) {
+  const toNumber = (value: PiEditDecimal) =>
+    decimalToNumber(value as Parameters<typeof decimalToNumber>[0]);
+  const itemsById = new Map(input.pi.items.map((item) => [item.id, item]));
+
+  // Re-checked here (not only at request time): dispatches may have shipped
+  // while the edit was waiting for approval.
+  const plan = planPiEditLines(
+    input.pi.items.map((item) => ({
+      id: item.id,
+      productId: item.productId,
+      dispatchedQty: toNumber(item.dispatchedQty),
+    })),
+    input.builtLines,
+  );
+
+  if (plan.deleteItemIds.length > 0) {
+    const history = await tx.dispatchLine.count({
+      where: { proformaInvoiceItemId: { in: plan.deleteItemIds } },
+    });
+    if (history > 0) throw new Error("LINE_HAS_DISPATCH_HISTORY");
+    await tx.proformaInvoiceItem.deleteMany({ where: { id: { in: plan.deleteItemIds } } });
+  }
+
+  let everyLineDispatched = plan.createProposedIndexes.length === 0;
+  for (const { itemId, proposedIndex } of plan.updates) {
+    const item = itemsById.get(itemId)!;
+    const line = input.builtLines[proposedIndex]!;
+    const dispatched = toNumber(item.dispatchedQty);
+    const remaining = Math.max(0, line.qty - dispatched);
+    if (remaining > 1e-9) everyLineDispatched = false;
+
+    const planned =
+      item.dispatchTodayPlannedQty == null ? null : toNumber(item.dispatchTodayPlannedQty);
+    await tx.proformaInvoiceItem.update({
+      where: { id: itemId },
+      data: {
+        qty: line.qty,
+        rate: line.rate,
+        gstRate: line.gstRate,
+        lineTotal: line.lineTotal,
+        ...(planned != null
+          ? { dispatchTodayPlannedQty: remaining > 1e-9 ? Math.min(planned, remaining) : null }
+          : {}),
+      },
+    });
+  }
+
+  for (const index of plan.createProposedIndexes) {
+    const line = input.builtLines[index]!;
+    await tx.proformaInvoiceItem.create({
+      data: {
+        piId: input.pi.id,
+        productId: line.productId,
+        qty: line.qty,
+        rate: line.rate,
+        gstRate: line.gstRate,
+        lineTotal: line.lineTotal,
+      },
+    });
+  }
+
+  if (input.freshBooking) {
+    const fresh = input.freshBooking;
+    await bookInventoryForPi(tx, {
+      companyId: input.companyId,
+      warehouseId: fresh.warehouseId,
+      piId: input.pi.id,
+      piNo: input.pi.piNo,
+      items: [...fresh.quantitiesByProduct.entries()].map(([productId, entry]) => ({
+        productId,
+        qty: entry.qty,
+        serialTracking: entry.serialTracking,
+      })),
+      performedById: input.performedById,
+      allowCrossCompanyShortfall: fresh.usingCrossCompanyShortfall,
+    });
+    for (const [productId, entry] of fresh.quantitiesByProduct) {
+      const reservationStart =
+        fresh.coverage.reservationStartByProduct.get(productId) ?? fresh.dispatchMinString;
+      const reservationEnd =
+        reservationStart > fresh.dispatchMaxString ? reservationStart : fresh.dispatchMaxString;
+      await createEvent(tx, {
+        companyId: input.companyId,
+        warehouseId: fresh.warehouseId,
+        productId,
+        eventType: InventoryEventType.BOOKING_RESERVATION,
+        quantity: entry.qty,
+        effectiveDate: new Date(),
+        expectedMinDate: new Date(`${reservationStart}T00:00:00.000Z`),
+        expectedMaxDate: new Date(`${reservationEnd}T00:00:00.000Z`),
+        sourceType: "PROFORMA_INVOICE",
+        sourceId: input.pi.id,
+        sourceNumber: input.pi.piNo,
+        notes: `Fresh booking for ${input.pi.piNo} edit (added qty)`,
+        createdById: input.performedById,
+      });
+    }
+  }
+
+  const nextStatus = everyLineDispatched
+    ? ProformaInvoiceStatus.FULLY_DISPATCHED
+    : ProformaInvoiceStatus.PARTIALLY_DISPATCHED;
+
+  if (nextStatus === ProformaInvoiceStatus.FULLY_DISPATCHED) {
+    await releasePiBookingReservations(tx, {
+      companyId: input.companyId,
+      piId: input.pi.id,
+      piNo: input.pi.piNo,
+      performedById: input.performedById,
+      notes: `Released leftover booking after edit of ${input.pi.piNo}`,
+    });
+  }
+
+  const updated = await tx.proformaInvoice.update({
+    where: { id: input.pi.id },
+    data: { notes: input.notes, totalValue: input.totalValue, status: nextStatus },
+    include: piInclude,
+  });
+
+  await writeAuditLogTx(tx, {
+    tableName: "proforma_invoices",
+    recordId: input.pi.id,
+    action: "UPDATE",
+    oldValue: {
+      customerId: input.pi.customerId,
+      totalValue: toNumber(input.pi.totalValue),
+      status: input.pi.status,
+      itemCount: input.pi.items.length,
+    },
+    newValue: {
+      customerId: updated.customerId,
+      totalValue: input.totalValue,
+      status: updated.status,
+      itemCount: input.builtLines.length,
+      partialDispatchEdit: true,
+    },
+    performedBy: input.performedById,
+    companyId: input.companyId,
+    reference: input.pi.piNo,
+  });
+
+  return updated;
+}
+
 async function applyProformaInvoiceEditTx(
   tx: Prisma.TransactionClient,
   input: {
@@ -567,8 +837,16 @@ async function applyProformaInvoiceEditTx(
       piDate: Date;
       customerId: string;
       totalValue: { toNumber(): number } | number | string;
-      items: Array<{ productId: string; qty: { toNumber(): number } | number | string; rate: { toNumber(): number } | number | string }>;
+      items: Array<{
+        id: string;
+        productId: string;
+        qty: { toNumber(): number } | number | string;
+        rate: { toNumber(): number } | number | string;
+        dispatchedQty: { toNumber(): number } | number | string;
+        dispatchTodayPlannedQty: { toNumber(): number } | number | string | null;
+      }>;
     };
+    freshBooking?: PiEditFreshBooking | null;
     performedById: string;
     notes?: string | null;
     issue?: boolean;
@@ -583,11 +861,24 @@ async function applyProformaInvoiceEditTx(
     totalValue: number;
   },
 ) {
+  const notes = normalizePiNotes(input.notes);
+
+  if (input.pi.status === ProformaInvoiceStatus.PARTIALLY_DISPATCHED) {
+    return applyPartialDispatchPiEditTx(tx, {
+      companyId: input.companyId,
+      pi: input.pi,
+      performedById: input.performedById,
+      notes,
+      builtLines: input.builtLines,
+      totalValue: input.totalValue,
+      freshBooking: input.freshBooking ?? null,
+    });
+  }
+
   const nextStatus =
     input.pi.status === ProformaInvoiceStatus.DRAFT && input.issue
       ? ProformaInvoiceStatus.ISSUED
       : input.pi.status;
-  const notes = normalizePiNotes(input.notes);
 
   await tx.proformaInvoiceItem.deleteMany({ where: { piId: input.pi.id } });
 
@@ -1440,16 +1731,37 @@ export async function requestProformaInvoiceEdit(
     throw new Error("NO_CHANGES");
   }
 
-  // Swapping a product for another in the same interchange group needs no approval.
+  const isPartialDispatchEdit = pi.status === ProformaInvoiceStatus.PARTIALLY_DISPATCHED;
+  if (isPartialDispatchEdit) {
+    // Fail fast: dispatched qty is a floor, and added qty needs stock to book.
+    planPiEditLines(
+      pi.items.map((item) => ({
+        id: item.id,
+        productId: item.productId,
+        dispatchedQty: decimalToNumber(item.dispatchedQty),
+      })),
+      proposedLines,
+    );
+  }
+  const freshBooking = await prepareFreshBookingForPiEdit(prisma, {
+    companyId: input.companyId,
+    pi,
+    proposedLines,
+  });
+
+  // Swapping a product for another in the same interchange group needs no approval,
+  // except on partially dispatched PIs, which always need approval.
   const applyNow =
     input.applyImmediately ||
-    (await isPiEditSameGroupSwapOnly(prisma, pi.items, proposedLines));
+    (!isPartialDispatchEdit &&
+      (await isPiEditSameGroupSwapOnly(prisma, pi.items, proposedLines)));
 
   if (applyNow) {
     return prisma.$transaction(async (tx) => {
       await applyProformaInvoiceEditTx(tx, {
         companyId: input.companyId,
         pi,
+        freshBooking,
         performedById: input.requestedById,
         notes: input.notes,
         issue: input.issue,
@@ -1557,11 +1869,17 @@ export async function approveProformaInvoiceEdit(
 
   const proposedLines = parseProposedPiEditLines(editRequest.proposedLines);
   const totalValue = roundMoney(proposedLines.reduce((sum, line) => sum + line.lineTotal, 0));
+  const freshBooking = await prepareFreshBookingForPiEdit(prisma, {
+    companyId: input.companyId,
+    pi,
+    proposedLines,
+  });
 
   return prisma.$transaction(async (tx) => {
     await applyProformaInvoiceEditTx(tx, {
       companyId: input.companyId,
       pi,
+      freshBooking,
       performedById: input.approvedById,
       notes: editRequest.proposedNotes,
       issue: editRequest.proposedIssue,
@@ -4289,3 +4607,51 @@ export async function rejectPiCancel(
   });
 }
 
+
+/** Maps partial-dispatch edit errors to API responses (null = not an edit error). */
+export function describePiEditError(
+  message: string,
+): { code: string; message: string; status: number; details?: unknown } | null {
+  if (message.startsWith("QTY_BELOW_DISPATCHED|")) {
+    const dispatched = message.split("|")[2];
+    return {
+      code: "QTY_BELOW_DISPATCHED",
+      message: `Quantity cannot be reduced below the ${dispatched} units already dispatched on a line.`,
+      status: 400,
+    };
+  }
+  if (message.startsWith("DISPATCHED_LINE_REMOVED|")) {
+    return {
+      code: "DISPATCHED_LINE_REMOVED",
+      message:
+        "A line that has dispatched units cannot be removed or changed to another product. Add a new line instead.",
+      status: 400,
+    };
+  }
+  if (message === "LINE_HAS_DISPATCH_HISTORY") {
+    return {
+      code: "LINE_HAS_DISPATCH_HISTORY",
+      message: "A line with dispatch history cannot be removed.",
+      status: 400,
+    };
+  }
+  if (message === "WAREHOUSE_REQUIRED") {
+    return {
+      code: "WAREHOUSE_REQUIRED",
+      message: "This PI has no booking warehouse, so added quantity cannot be booked.",
+      status: 400,
+    };
+  }
+  if (message.startsWith("INSUFFICIENT_PROJECTED_STOCK|")) {
+    const shortage = parseInsufficientProjectedStockError(message);
+    return {
+      code: "INSUFFICIENT_PROJECTED_STOCK",
+      message: shortage
+        ? `Added quantity needs a fresh booking. ${formatInsufficientProjectedStockMessage(shortage)}`
+        : "No stock available to book the added quantity.",
+      status: 400,
+      details: shortage ?? undefined,
+    };
+  }
+  return null;
+}

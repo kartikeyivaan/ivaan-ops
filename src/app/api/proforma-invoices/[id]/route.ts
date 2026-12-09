@@ -6,7 +6,11 @@ import {
   canManageProformaInvoices,
   canViewProformaInvoices,
 } from "@/lib/pi-permissions";
-import { getProformaInvoiceById, requestProformaInvoiceEdit } from "@/lib/pi-service";
+import {
+  describePiEditError,
+  getProformaInvoiceById,
+  requestProformaInvoiceEdit,
+} from "@/lib/pi-service";
 import { prisma } from "@/lib/prisma";
 import { requireActiveCompany } from "@/lib/session";
 import { updateProformaInvoiceSchema } from "@/lib/validations";
@@ -84,6 +88,10 @@ export async function PATCH(request: Request, context: RouteContext) {
     return NextResponse.json(result.pi);
   } catch (error) {
     if (error instanceof Error) {
+      const editError = describePiEditError(error.message);
+      if (editError) {
+        return errorResponse(editError.code, editError.message, editError.status, editError.details);
+      }
       if (error.message === "NOT_FOUND") {
         return errorResponse("NOT_FOUND", "Proforma invoice not found.", 404);
       }

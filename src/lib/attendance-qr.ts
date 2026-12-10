@@ -5,8 +5,9 @@ import { createHmac, timingSafeEqual } from "crypto";
  *
  * token = `${window}.${base64url(HMAC-SHA256(secret, `${locationId}:${secretVersion}:${window}`))}`
  * window = floor(unixSeconds / 30). Current and previous windows are accepted.
- * Secret = env ATTENDANCE_QR_SECRET; bumping AttendanceLocation.qrSecretVersion
- * rotates every outstanding token.
+ * The signing key is derived from AUTH_SECRET, so nothing extra has to be set up
+ * (ATTENDANCE_QR_SECRET, if set, is used instead). Bumping
+ * AttendanceLocation.qrSecretVersion rotates every outstanding token.
  *
  * Replay guard (once per user per window): table-free. A successful QR punch
  * stores qrVerified = true with its server time, and the 60 second minimum gap
@@ -20,8 +21,11 @@ export const QR_WINDOW_SECONDS = 30;
 export const QR_REPLAY_LOOKBACK_MS = QR_WINDOW_SECONDS * 2 * 1000;
 
 export function getQrSecret(env: Record<string, string | undefined> = process.env): string | null {
-  const s = env.ATTENDANCE_QR_SECRET;
-  return s && s.length >= 16 ? s : null;
+  const own = env.ATTENDANCE_QR_SECRET;
+  if (own && own.length >= 16) return own;
+  // A separate key per purpose: a QR code reveals nothing usable against logins.
+  const auth = env.AUTH_SECRET;
+  return auth ? createHmac("sha256", auth).update("attendance-qr").digest("base64url") : null;
 }
 
 export function qrWindowFor(now: Date | number): number {
@@ -40,7 +44,7 @@ export function createQrToken(params: {
   secret?: string | null;
 }): { token: string; window: number; expiresAt: Date; secondsRemaining: number } {
   const secret = params.secret ?? getQrSecret();
-  if (!secret) throw new Error("ATTENDANCE_QR_SECRET is not configured.");
+  if (!secret) throw new Error("AUTH_SECRET is not configured.");
   const nowMs = params.now === undefined ? Date.now() : typeof params.now === "number" ? params.now : params.now.getTime();
   const window = qrWindowFor(nowMs);
   const mac = sign(secret, params.locationId, params.secretVersion ?? 1, window).toString("base64url");

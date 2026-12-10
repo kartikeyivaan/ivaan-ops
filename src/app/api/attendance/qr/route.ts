@@ -47,7 +47,7 @@ export async function GET() {
   }
   if (!getQrSecret()) {
     return NextResponse.json(
-      { code: "QR_NOT_CONFIGURED", message: "ATTENDANCE_QR_SECRET is not configured." },
+      { code: "QR_NOT_CONFIGURED", message: "AUTH_SECRET is not configured." },
       { status: 500, headers: NO_STORE },
     );
   }

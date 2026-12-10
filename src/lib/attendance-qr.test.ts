@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { QR_WINDOW_SECONDS, createQrToken, qrWindowFor, verifyQrToken } from "./attendance-qr";
+import { QR_WINDOW_SECONDS, createQrToken, getQrSecret, qrWindowFor, verifyQrToken } from "./attendance-qr";
 
 const secret = "test-secret-at-least-16-chars";
 const loc = "11111111-1111-1111-1111-111111111111";
@@ -27,6 +27,14 @@ describe("attendance QR", () => {
       expect(verifyQrToken({ token, locationId: loc, now: t0, secret }).ok).toBe(false);
     }
     expect(verifyQrToken({ token: "x", locationId: loc, now: t0, secret: null }).ok).toBe(false);
+  });
+  it("derives the key from AUTH_SECRET unless a QR secret is set", () => {
+    const derived = getQrSecret({ AUTH_SECRET: "app-auth-secret" });
+    expect(derived).toBeTruthy();
+    expect(derived).not.toBe("app-auth-secret");
+    expect(getQrSecret({ AUTH_SECRET: "app-auth-secret" })).toBe(derived);
+    expect(getQrSecret({ AUTH_SECRET: "app-auth-secret", ATTENDANCE_QR_SECRET: secret })).toBe(secret);
+    expect(getQrSecret({})).toBeNull();
   });
   it("reports window and remaining seconds", () => {
     const r = createQrToken({ locationId: loc, now: t0, secret });

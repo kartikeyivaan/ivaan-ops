@@ -184,7 +184,7 @@ export function QrTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                 Rotate secret
               </Button>
               <p className="text-xs text-slate-500">
-                The signing key itself comes from the <code>ATTENDANCE_QR_SECRET</code> environment variable (16+ characters), set on the server. QR cannot be required until it is set. Changing the variable also invalidates all QR codes.
+                The signing key is created automatically; there is nothing to set up.
               </p>
             </CardContent>
           </Card>

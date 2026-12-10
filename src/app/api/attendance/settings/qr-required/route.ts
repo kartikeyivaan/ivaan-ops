@@ -26,7 +26,7 @@ export async function PUT(request: Request) {
   }
   if (parsed.data.qrRequired && !getQrSecret()) {
     return NextResponse.json(
-      { code: "QR_NOT_CONFIGURED", message: "Set ATTENDANCE_QR_SECRET (16+ characters) on the server before requiring QR." },
+      { code: "QR_NOT_CONFIGURED", message: "AUTH_SECRET is not set on the server, so QR codes cannot be signed." },
       { status: 400 },
     );
   }

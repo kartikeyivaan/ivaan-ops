@@ -28,8 +28,6 @@ type Me = {
 type Coords = { lat: number; lng: number; accuracy: number };
 type Stage = "idle" | "locating" | "scanning" | "sending";
 
-const CONSENT_KEY = "attendance-location-notice-ack";
-
 function getPosition(): Promise<Coords> {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
@@ -52,6 +50,48 @@ function geoMessage(e: unknown) {
   return "Could not read your location. Turn on GPS and try again.";
 }
 
+/**
+ * Ask for location access as soon as the punch screen opens, so the browser prompt
+ * does not first appear in the middle of a punch. The position read here is discarded.
+ * Returns true while access is blocked: browsers do not prompt again after a denial.
+ */
+function useLocationPermission(enabled: boolean) {
+  const [blocked, setBlocked] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || !navigator.geolocation) return;
+    let alive = true;
+    let status: PermissionStatus | null = null;
+    const prompt = () =>
+      navigator.geolocation.getCurrentPosition(
+        () => alive && setBlocked(false),
+        (e) => alive && e.code === 1 && setBlocked(true),
+      );
+
+    async function check() {
+      try {
+        status = await navigator.permissions.query({ name: "geolocation" });
+      } catch {
+        prompt(); // No Permissions API: asking directly still shows the prompt.
+        return;
+      }
+      if (!alive) return;
+      const apply = () => setBlocked(status?.state === "denied");
+      status.onchange = apply;
+      apply();
+      if (status.state === "prompt") prompt();
+    }
+    void check();
+
+    return () => {
+      alive = false;
+      if (status) status.onchange = null;
+    };
+  }, [enabled]);
+
+  return blocked;
+}
+
 function formatWorked(min: number | null) {
   if (min == null) return "--";
   return `${Math.floor(min / 60)}h ${String(min % 60).padStart(2, "0")}m`;
@@ -63,15 +103,7 @@ export function PunchPanel() {
   const [stage, setStage] = useState<Stage>("idle");
   const [coords, setCoords] = useState<Coords | null>(null);
   const [outcome, setOutcome] = useState<PunchOutcome | null>(null);
-  const [acked, setAcked] = useState(true);
-
-  useEffect(() => {
-    try {
-      setAcked(localStorage.getItem(CONSENT_KEY) === "1");
-    } catch {
-      setAcked(false);
-    }
-  }, []);
+  const locationBlocked = useLocationPermission(Boolean(me?.enrolled));
 
   const loadMe = useCallback(async () => {
     try {
@@ -119,12 +151,6 @@ export function PunchPanel() {
   async function onPunch() {
     if (!me) return;
     setOutcome(null);
-    try {
-      localStorage.setItem(CONSENT_KEY, "1");
-    } catch {
-      /* ignore */
-    }
-    setAcked(true);
     setStage("locating");
     let c: Coords;
     try {
@@ -208,6 +234,13 @@ export function PunchPanel() {
             )}
           </Card>
 
+          {locationBlocked && (
+            <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              Location access is blocked, so you cannot punch. Tap the lock or settings icon next to the address bar, set
+              Location to Allow, then reload this page.
+            </div>
+          )}
+
           {stage === "scanning" && coords ? (
             <Card className="p-4">
               <QrScanner
@@ -259,9 +292,7 @@ export function PunchPanel() {
 
           <p className="flex items-start gap-2 text-xs text-slate-500">
             <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-            {acked
-              ? "Your location is read only when you tap Punch. It is saved with the punch and visible to you, your manager and admins."
-              : "By tapping Punch you agree to share your location. It is read only at that moment, saved with the punch, and visible to you, your manager and admins."}
+            Punching needs your location. It is saved only when you punch, and is visible to you, your manager and admins.
           </p>
         </>
       )}

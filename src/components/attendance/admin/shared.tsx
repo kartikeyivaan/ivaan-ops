@@ -143,4 +143,5 @@ export type AttEmployee = {
   shiftStart: string;
   shiftEnd: string;
   weeklyOffDays: number[];
+  allowEitherCheck: boolean;
 };

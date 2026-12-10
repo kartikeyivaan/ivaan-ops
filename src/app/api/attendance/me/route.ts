@@ -76,6 +76,7 @@ export async function GET() {
       id: employee.id,
       name: employee.name,
       mode: employee.mode,
+      allowEitherCheck: employee.allowEitherCheck,
       shiftStart: employee.shiftStart,
       shiftEnd: employee.shiftEnd,
       weeklyOffDays: employee.weeklyOffDays,

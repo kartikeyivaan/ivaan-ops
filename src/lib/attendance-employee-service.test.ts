@@ -222,6 +222,17 @@ describe("updateEmployee", () => {
   });
 });
 
+describe("location check exception", () => {
+  it("can only be changed by Super Admin", async () => {
+    const db = makeDb();
+    db.attendanceEmployee.findUnique.mockResolvedValue(baseEmp);
+    await expect(updateEmployee(db, "e1", { allowEitherCheck: true }, HR)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(updateEmployee(db, "e1", { allowEitherCheck: true }, SA)).resolves.toMatchObject({
+      allowEitherCheck: true,
+    });
+  });
+});
+
 describe("linkLogin", () => {
   it("switches a manual employee to SELF from the effective date", async () => {
     const db = makeDb();

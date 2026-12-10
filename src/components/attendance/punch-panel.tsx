@@ -13,7 +13,7 @@ type Me = {
   qrRequired: boolean;
   date: string;
   monthFinalized?: boolean;
-  employee: { name: string } | null;
+  employee: { name: string; allowEitherCheck?: boolean } | null;
   today: {
     inAt: string | null;
     outAt: string | null;
@@ -25,7 +25,8 @@ type Me = {
   } | null;
 };
 
-type Coords = { lat: number; lng: number; accuracy: number };
+/** Null when no position was read; only sent for employees allowed to punch on office Wi-Fi alone. */
+type Coords = { lat: number; lng: number; accuracy: number } | null;
 type Stage = "idle" | "locating" | "scanning" | "sending";
 
 function getPosition(): Promise<Coords> {
@@ -101,7 +102,7 @@ export function PunchPanel() {
   const [me, setMe] = useState<Me | null>(null);
   const [loadError, setLoadError] = useState("");
   const [stage, setStage] = useState<Stage>("idle");
-  const [coords, setCoords] = useState<Coords | null>(null);
+  const [coords, setCoords] = useState<Coords>(null);
   const [outcome, setOutcome] = useState<PunchOutcome | null>(null);
   const locationBlocked = useLocationPermission(Boolean(me?.enrolled));
 
@@ -126,7 +127,7 @@ export function PunchPanel() {
       const res = await fetch("/api/attendance/punch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ lat: c.lat, lng: c.lng, accuracy: c.accuracy, qrToken }),
+        body: JSON.stringify({ lat: c?.lat, lng: c?.lng, accuracy: c?.accuracy, qrToken }),
       });
       const body = await res.json().catch(() => ({}));
       if (res.status === 201) {
@@ -152,13 +153,16 @@ export function PunchPanel() {
     if (!me) return;
     setOutcome(null);
     setStage("locating");
-    let c: Coords;
+    let c: Coords = null;
     try {
       c = await getPosition();
     } catch (e) {
-      setOutcome({ ok: false, message: geoMessage(e), failedCheck: "GPS" });
-      setStage("idle");
-      return;
+      // With the exception, carry on and let the server check the office network.
+      if (!me.employee?.allowEitherCheck) {
+        setOutcome({ ok: false, message: geoMessage(e), failedCheck: "GPS" });
+        setStage("idle");
+        return;
+      }
     }
     if (me.qrRequired) {
       setCoords(c);
@@ -234,14 +238,14 @@ export function PunchPanel() {
             )}
           </Card>
 
-          {locationBlocked && (
+          {locationBlocked && !me.employee?.allowEitherCheck && (
             <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               Location access is blocked, so you cannot punch. Tap the lock or settings icon next to the address bar, set
               Location to Allow, then reload this page.
             </div>
           )}
 
-          {stage === "scanning" && coords ? (
+          {stage === "scanning" ? (
             <Card className="p-4">
               <QrScanner
                 onScan={(token) => void submit(coords, token)}

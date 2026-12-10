@@ -203,6 +203,7 @@ export const updateEmployeeSchema = z.object({
   shiftStart: hhmm.optional(),
   shiftEnd: hhmm.optional(),
   weeklyOffDays: weeklyOff.optional(),
+  allowEitherCheck: z.boolean().optional(),
   /** Date a shift / weekly-off change takes effect. Default today; may not be in the past. */
   shiftEffectiveFrom: dateStr.optional(),
 });
@@ -235,6 +236,7 @@ type EmployeeRow = {
   shiftStart: string;
   shiftEnd: string;
   weeklyOffDays: number[];
+  allowEitherCheck?: boolean;
   shifts?: Array<{ effectiveFrom: Date; shiftStart: string; shiftEnd: string; weeklyOffDays: number[] }>;
 };
 
@@ -255,6 +257,7 @@ export function serializeEmployee(e: EmployeeRow) {
     shiftStart: e.shiftStart,
     shiftEnd: e.shiftEnd,
     weeklyOffDays: e.weeklyOffDays,
+    allowEitherCheck: e.allowEitherCheck ?? false,
     ...(e.shifts
       ? {
           shiftHistory: e.shifts.map((s) => ({
@@ -438,6 +441,9 @@ export async function updateEmployee(
 
   const isSuperAdmin = canManageAttendanceSettings(actor.roles);
   const isRealUser = emp.userId !== null;
+  if (input.allowEitherCheck !== undefined && !isSuperAdmin) {
+    throw new AttendanceServiceError("FORBIDDEN", "Only Super Admin can change the location check exception.", 403);
+  }
   const touchesSuperAdminFields =
     input.reportsToId !== undefined ||
     input.isActive !== undefined ||
@@ -464,6 +470,7 @@ export async function updateEmployee(
     throw new AttendanceServiceError("INVALID_FIELD", "A self-punch employee's name follows the user account.");
   }
   if (input.mobile !== undefined) data.mobile = input.mobile;
+  if (input.allowEitherCheck !== undefined) data.allowEitherCheck = input.allowEitherCheck;
   if (input.designation !== undefined) data.designation = input.designation;
   if (input.reportsToId !== undefined) {
     if (input.reportsToId) {

@@ -149,6 +149,7 @@ export function EmployeesTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
                       <Badge variant={e.mode === "SELF" ? "success" : "warning"}>
                         {e.mode === "SELF" ? "Self-punch" : "Manual"}
                       </Badge>
+                      {e.allowEitherCheck ? <div className="text-xs text-slate-500">Wi-Fi or GPS</div> : null}
                     </TableCell>
                     <TableCell>{e.employeeCode ?? "-"}</TableCell>
                     <TableCell>{e.designation ?? "-"}</TableCell>
@@ -692,6 +693,7 @@ function EditDialog({
   const [off, setOff] = React.useState<number[]>(emp.weeklyOffDays);
   const [effective, setEffective] = React.useState(today());
   const [isActive, setIsActive] = React.useState(emp.isActive);
+  const [either, setEither] = React.useState(emp.allowEitherCheck);
   const [exitDate, setExitDate] = React.useState(emp.exitDate ?? today());
 
   const shiftChanged =
@@ -713,6 +715,7 @@ function EditDialog({
               body.name = name;
               body.employeeCode = code;
             }
+            if (either !== emp.allowEitherCheck) body.allowEitherCheck = either;
             if (!locked) {
               if ((reportsToId || null) !== emp.reportsToId) {
                 body.reportsToId = reportsToId || null;
@@ -788,6 +791,17 @@ function EditDialog({
               </p>
             </div>
           )}
+          {isSuperAdmin ? (
+            <div className="rounded-md border border-slate-200 p-3">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={either} onChange={(e) => setEither(e.target.checked)} />
+                Allow punching with office Wi-Fi or GPS (either one)
+              </label>
+              <p className="mt-1 text-xs text-slate-500">
+                Leave off to require both. The QR scan, when turned on, is still required.
+              </p>
+            </div>
+          ) : null}
           {!locked ? (
             <div className="space-y-2 rounded-md border border-slate-200 p-3">
               <label className="flex items-center gap-2 text-sm">

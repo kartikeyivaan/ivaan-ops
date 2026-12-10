@@ -109,6 +109,19 @@ describe("recordPunch (mocked prisma)", () => {
     expect(r).toMatchObject({ ok: false, failedCheck: "GPS", message: "Outside office area" });
   });
 
+  it("accepts either network or GPS for an excepted employee, but not neither", async () => {
+    vi.mocked(db.attendanceEmployee.findUnique).mockResolvedValue({ ...employee, allowEitherCheck: true } as never);
+    const noGps = { ...good, lat: null, lng: null, accuracyM: null };
+    expect(await recordPunch(db, noGps)).toMatchObject({ ok: true });
+    state.punches = [];
+    expect(await recordPunch(db, { ...good, ip: "8.8.8.8" })).toMatchObject({ ok: true });
+    state.punches = [];
+    expect(await recordPunch(db, { ...noGps, ip: "8.8.8.8" })).toMatchObject({
+      ok: false,
+      message: "Not on office network, and Location unavailable",
+    });
+  });
+
   it("requires a valid QR when qrRequired", async () => {
     state.settings = { qrRequired: true, punchesPerWindow: 10 };
     expect(await recordPunch(db, good)).toMatchObject({ ok: false, failedCheck: "QR" });

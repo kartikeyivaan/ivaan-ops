@@ -215,13 +215,15 @@ export async function recordPunch(db: Db, input: PunchInput): Promise<PunchResul
     return reject(409, decision.code, "RULE", decision.message);
   }
 
-  // Check 1: IP
-  if (!matchesAllowedIp(input.ip, location.allowedIps)) {
+  // Checks 1 and 2: IP and GPS. Both must pass, or either one for an excepted employee.
+  const either = employee.allowEitherCheck === true;
+  const onNetwork = matchesAllowedIp(input.ip, location.allowedIps);
+  if (!onNetwork && !either) {
     await logAttempt("IP", "Not on office network", location.id, null);
     return reject(403, "IP_NOT_ALLOWED", "IP", "Not on office network");
   }
 
-  // Check 2: GPS (server-side distance)
+  // GPS distance is computed server-side and stored even when the network alone passes.
   const gps = checkGps({
     lat: input.lat,
     lng: input.lng,
@@ -233,9 +235,10 @@ export async function recordPunch(db: Db, input: PunchInput): Promise<PunchResul
       maxAccuracyM: location.maxAccuracyM,
     },
   });
-  if (!gps.ok) {
-    await logAttempt("GPS", gps.reason, location.id, gps.distanceM);
-    return reject(403, "GPS_FAILED", "GPS", gps.reason);
+  if (!gps.ok && !(either && onNetwork)) {
+    const reason = either ? `Not on office network, and ${gps.reason}` : gps.reason;
+    await logAttempt("GPS", reason, location.id, gps.distanceM);
+    return reject(403, "GPS_FAILED", "GPS", reason);
   }
 
   // Check 3: QR, only when required. When off, no token is read or checked.

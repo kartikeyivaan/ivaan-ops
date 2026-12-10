@@ -4223,6 +4223,8 @@ model AttendanceEmployee {
   shiftEnd         String                 @default("18:30") @map("shift_end")
   /// Weekday numbers 0 = Sunday ... 6 = Saturday.
   weeklyOffDays    Int[]                  @map("weekly_off_days")
+  /// Exception set by Super Admin: office network OR GPS is enough to punch.
+  allowEitherCheck Boolean                @default(false) @map("allow_either_check")
   createdById      String?                @map("created_by") @db.Uuid
   createdAt        DateTime               @default(now()) @map("created_at")
   updatedAt        DateTime               @updatedAt @map("updated_at")

@@ -29,7 +29,13 @@ function toSafeFilenamePart(value: string): string {
 
 export async function GET(_request: Request, context: RouteContext) {
   const session = await auth();
-  if (!session?.user || !canViewInventory(session.user.roles)) {
+  if (
+    !session?.user ||
+    !(
+      canViewInventory(session.user.roles) ||
+      canViewInwardedLots(session.user.roles)
+    )
+  ) {
     return errorResponse("FORBIDDEN", "You do not have permission for this action.", 403);
   }
   if (

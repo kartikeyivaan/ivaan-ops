@@ -10,6 +10,7 @@ describe("accounts permissions", () => {
   it("allows accounts and super admin to view inwarded lots", () => {
     expect(canViewInwardedLots([ROLES.ACCOUNTS])).toBe(true);
     expect(canViewInwardedLots([ROLES.SUPER_ADMIN])).toBe(true);
+    expect(canViewInwardedLots([ROLES.DOCUMENTATION_EXECUTIVE])).toBe(true);
   });
 
   it("blocks other roles from the inwarded-lots accounts view", () => {

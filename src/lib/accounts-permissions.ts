@@ -15,5 +15,5 @@ export function canViewAccountsStockTransfers(roles: string[]) {
 }
 
 export function canViewInwardedLots(roles: string[]) {
-  return hasRole(roles, [...ACCOUNT_ROLES]);
+  return hasRole(roles, [...ACCOUNT_ROLES, ROLES.DOCUMENTATION_EXECUTIVE]);
 }

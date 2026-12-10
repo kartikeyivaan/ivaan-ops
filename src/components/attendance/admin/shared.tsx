@@ -119,7 +119,14 @@ export const fieldLabel = "mb-1 block text-sm font-medium text-slate-700";
 export const selectClass =
   "flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50";
 
-export type AttUser = { id: string; name: string; email: string; status: string };
+export type AttUser = {
+  id: string;
+  name: string;
+  email: string;
+  status: string;
+  isDemo?: boolean;
+  roles?: Array<{ name: string }>;
+};
 export type AttEmployee = {
   id: string;
   userId: string | null;

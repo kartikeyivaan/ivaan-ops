@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { writeAuditLogTx } from "@/lib/audit";
 import { canManageAttendanceAdmin, canManageAttendanceSettings } from "@/lib/attendance-permissions";
+import { isAttendanceDisplayOnly } from "@/lib/rbac";
 
 /* -------------------------------------------------------------------------- */
 /* Shared errors and date helpers (also used by the manual and month services) */
@@ -178,6 +179,15 @@ export const createEmployeeSchema = z.discriminatedUnion("mode", [
   }),
 ]);
 export type CreateEmployeeInput = z.infer<typeof createEmployeeSchema>;
+
+export const addUsersSchema = z.object({
+  userIds: z.array(z.string().uuid()).min(1).max(500),
+  joinDate: dateStr,
+  shiftStart: hhmm.optional(),
+  shiftEnd: hhmm.optional(),
+  weeklyOffDays: weeklyOff.optional(),
+});
+export type AddUsersInput = z.infer<typeof addUsersSchema>;
 
 export const updateEmployeeSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
@@ -382,6 +392,35 @@ export async function createEmployee(db: Db, input: CreateEmployeeInput, actor: 
     });
     return result;
   });
+}
+
+/**
+ * Flag several User Management accounts for self-punch in one go. Accounts that are
+ * already employees, inactive, demo or the QR display login are skipped.
+ */
+export async function addUsersAsEmployees(db: Db, input: AddUsersInput, actor: AttendanceActor) {
+  if (!canManageAttendanceSettings(actor.roles)) {
+    throw new AttendanceServiceError("FORBIDDEN", "Only Super Admin can flag a user for self-punch attendance.", 403);
+  }
+  const userIds = Array.from(new Set(input.userIds));
+  const users = await db.user.findMany({
+    where: { id: { in: userIds }, status: "ACTIVE", isDemo: false },
+    include: { roles: { include: { role: true } } },
+  });
+  const eligible = users.filter((u) => !isAttendanceDisplayOnly(u.roles.map((r) => r.role.name)));
+
+  const { joinDate, shiftStart, shiftEnd, weeklyOffDays } = input;
+  const common = { joinDate, shiftStart, shiftEnd, weeklyOffDays };
+  let added = 0;
+  for (const user of eligible) {
+    try {
+      await createEmployee(db, { ...common, mode: "SELF", userId: user.id, mobile: null, designation: null }, actor);
+      added += 1;
+    } catch (error) {
+      if (!(error instanceof AttendanceServiceError) || error.code !== "ALREADY_EMPLOYEE") throw error;
+    }
+  }
+  return { added, skipped: userIds.length - added };
 }
 
 export async function updateEmployee(

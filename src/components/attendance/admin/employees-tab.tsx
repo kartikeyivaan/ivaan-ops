@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "@/components/ui/modal";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ROLES, isAttendanceDisplayOnly } from "@/lib/rbac";
 import {
   DAY_NAMES,
   ErrorText,
@@ -25,6 +26,7 @@ const today = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 1
 type Dialog =
   | { kind: "manual" }
   | { kind: "self" }
+  | { kind: "bulk" }
   | { kind: "edit"; emp: AttEmployee }
   | { kind: "link"; emp: AttEmployee }
   | null;
@@ -102,6 +104,11 @@ export function EmployeesTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
               Flag user for self-punch
             </Button>
           ) : null}
+          {isSuperAdmin ? (
+            <Button variant="outline" onClick={() => setDialog({ kind: "bulk" })}>
+              Add users from User Management
+            </Button>
+          ) : null}
         </CardContent>
       </Card>
       <ErrorText message={error} />
@@ -176,6 +183,9 @@ export function EmployeesTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
       ) : null}
       {dialog?.kind === "self" ? (
         <SelfDialog users={users ?? []} existing={items} onClose={() => setDialog(null)} onDone={done} />
+      ) : null}
+      {dialog?.kind === "bulk" ? (
+        <BulkUsersDialog users={users} onClose={() => setDialog(null)} onDone={done} />
       ) : null}
       {dialog?.kind === "edit" ? (
         <EditDialog emp={dialog.emp} users={users} isSuperAdmin={isSuperAdmin} onClose={() => setDialog(null)} onDone={done} />
@@ -518,6 +528,139 @@ function SelfDialog({
           <ErrorText message={error} />
         </ModalBody>
         <Footer busy={busy} onClose={onClose} label="Flag user" />
+      </form>
+    </Modal>
+  );
+}
+
+function BulkUsersDialog({
+  users,
+  onClose,
+  onDone,
+}: {
+  users: AttUser[] | null;
+  onClose: () => void;
+  onDone: (m: string) => void;
+}) {
+  const { busy, error, submit } = useSubmit(onDone);
+  // The tab's list is filtered, so fetch every employee to know who is already added.
+  const [employees, setEmployees] = React.useState<AttEmployee[] | null>(null);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  const [toggled, setToggled] = React.useState<Record<string, boolean>>({});
+  const [joinDate, setJoinDate] = React.useState(today());
+  const [shiftStart, setShiftStart] = React.useState("10:00");
+  const [shiftEnd, setShiftEnd] = React.useState("18:30");
+  const [off, setOff] = React.useState<number[]>([0]);
+  React.useEffect(() => {
+    apiJson<{ items: AttEmployee[] }>("/api/attendance/employees")
+      .then((d) => setEmployees(d.items))
+      .catch((e) => setLoadError(errMsg(e)));
+  }, []);
+
+  const loading = users === null || employees === null;
+  const taken = new Set((employees ?? []).map((e) => e.userId));
+  const manualNames = new Set(
+    (employees ?? []).filter((e) => !e.userId).map((e) => e.name.trim().toLowerCase()),
+  );
+  const pending = (employees ? (users ?? []) : []).filter((u) => {
+    const roles = (u.roles ?? []).map((r) => r.name);
+    return u.status === "ACTIVE" && !u.isDemo && !taken.has(u.id) && !isAttendanceDisplayOnly(roles);
+  });
+  const hasManualMatch = (u: AttUser) => manualNames.has(u.name.trim().toLowerCase());
+  // Super Admins and likely duplicates of a Manual employee start unticked.
+  const isChecked = (u: AttUser) =>
+    toggled[u.id] ?? !(hasManualMatch(u) || (u.roles ?? []).some((r) => r.name === ROLES.SUPER_ADMIN));
+  const selected = pending.filter(isChecked);
+
+  return (
+    <Modal size="lg" onClose={onClose}>
+      <ModalHeader title="Add users from User Management" description="Selected users become self-punch employees. Super Admin only." onClose={onClose} />
+      <form
+        className="flex min-h-0 flex-1 flex-col"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (selected.length === 0) return;
+          void submit(async () => {
+            const r = await apiJson<{ added: number; skipped: number }>("/api/attendance/employees/bulk", {
+              method: "POST",
+              body: JSON.stringify({
+                userIds: selected.map((u) => u.id),
+                joinDate,
+                shiftStart,
+                shiftEnd,
+                weeklyOffDays: off,
+              }),
+            });
+            return `${r.added} employee(s) added${r.skipped ? `, ${r.skipped} skipped` : ""}.`;
+          });
+        }}
+      >
+        <ModalBody className="space-y-3">
+          {loading && !loadError ? <p className="text-sm text-slate-500">Loading users...</p> : null}
+          {!loading && pending.length === 0 ? (
+            <p className="text-sm text-slate-500">Every active user is already an attendance employee.</p>
+          ) : null}
+          {pending.length > 0 ? (
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <span className={fieldLabel}>
+                  {selected.length} of {pending.length} selected
+                </span>
+                <button
+                  type="button"
+                  className="text-xs text-emerald-700 underline"
+                  onClick={() => {
+                    const next = selected.length < pending.length;
+                    setToggled(Object.fromEntries(pending.map((u) => [u.id, next])));
+                  }}
+                >
+                  {selected.length < pending.length ? "Select all" : "Clear all"}
+                </button>
+              </div>
+              <div className="max-h-64 space-y-1 overflow-y-auto rounded-md border border-slate-200 p-2">
+                {pending.map((u) => (
+                  <label key={u.id} className="flex items-start gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-1"
+                      checked={isChecked(u)}
+                      onChange={(e) => setToggled({ ...toggled, [u.id]: e.target.checked })}
+                    />
+                    <span>
+                      {u.name} <span className="text-slate-500">({u.email})</span>
+                      {hasManualMatch(u) ? (
+                        <span className="block text-xs text-amber-700">
+                          A Manual employee has this name. Use Link login on that row instead.
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          <div className="grid gap-3 sm:grid-cols-3">
+            <div>
+              <label className={fieldLabel}>Joining date</label>
+              <Input type="date" required value={joinDate} onChange={(e) => setJoinDate(e.target.value)} />
+            </div>
+            <div>
+              <label className={fieldLabel}>Shift start</label>
+              <Input type="time" required value={shiftStart} onChange={(e) => setShiftStart(e.target.value)} />
+            </div>
+            <div>
+              <label className={fieldLabel}>Shift end</label>
+              <Input type="time" required value={shiftEnd} onChange={(e) => setShiftEnd(e.target.value)} />
+            </div>
+          </div>
+          <p className="text-xs text-slate-500">Attendance is counted from the joining date, so an earlier date shows past days as absent.</p>
+          <div>
+            <label className={fieldLabel}>Weekly off days</label>
+            <WeeklyOffPicker value={off} onChange={setOff} />
+          </div>
+          <ErrorText message={loadError ?? error} />
+        </ModalBody>
+        <Footer busy={busy} onClose={onClose} label={`Add ${selected.length} employee(s)`} />
       </form>
     </Modal>
   );

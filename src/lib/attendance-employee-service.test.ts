@@ -6,6 +6,7 @@ vi.mock("@/lib/audit", () => ({ writeAuditLogTx: vi.fn(async () => ({})) }));
 import { writeAuditLogTx } from "@/lib/audit";
 import {
   AttendanceServiceError,
+  addUsersAsEmployees,
   createEmployee,
   createEmployeeSchema,
   hhmmToMinutes,
@@ -132,6 +133,35 @@ describe("createEmployee", () => {
     const res = await createEmployee(db, input, SA);
     expect(res.userId).toBe(U1);
     expect(res.name).toBe("Real User");
+  });
+});
+
+describe("addUsersAsEmployees", () => {
+  const U2 = "22222222-2222-4222-8222-222222222222";
+  const U3 = "33333333-3333-4333-8333-333333333333";
+  const user = (id: string, role: string) => ({ id, name: id, roles: [{ role: { name: role } }] });
+  const input = { userIds: [U1, U2, U3], joinDate: "2026-12-10" };
+
+  function bulkDb() {
+    const db = makeDb();
+    db.user.findMany = vi.fn(async () => [
+      user(U1, ROLES.ACCOUNTS),
+      user(U2, ROLES.WAREHOUSE),
+      user(U3, ROLES.ATTENDANCE_DISPLAY),
+    ]);
+    return db;
+  }
+
+  it("is Super Admin only", async () => {
+    await expect(addUsersAsEmployees(bulkDb(), input, HR)).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
+  it("adds eligible users, skipping existing employees and the display login", async () => {
+    const db = bulkDb();
+    db.attendanceEmployee.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: "x" });
+    await expect(addUsersAsEmployees(db, input, SA)).resolves.toEqual({ added: 1, skipped: 2 });
+    expect(db.attendanceEmployee.create).toHaveBeenCalledOnce();
+    expect(db.user.findMany.mock.calls[0][0].where).toMatchObject({ status: "ACTIVE", isDemo: false });
   });
 });
 

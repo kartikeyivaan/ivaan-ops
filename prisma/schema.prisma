@@ -1009,6 +1009,13 @@ model User {
   monthlyAuditsInvestigationClosed InventoryMonthlyAudit[] @relation("MonthlyAuditInvestigationClosedBy")
   monthlyAuditScans      InventoryMonthlyAuditScan[]
   monthlyAuditFindingsResolved InventoryMonthlyAuditFinding[]
+  attendanceEmployee     AttendanceEmployee?     @relation("AttendanceEmployeeUser")
+  attendanceReports      AttendanceEmployee[]    @relation("AttendanceReportsTo")
+  attendanceCorrectionsApproved AttendanceCorrection[] @relation("AttendanceCorrectionApprover")
+  attendanceLeavesApproved AttendanceLeave[]     @relation("AttendanceLeaveApprover")
+  attendancePunchesCreated AttendancePunch[]     @relation("AttendancePunchCreatedBy")
+  attendanceDayEntriesEntered AttendanceDayEntry[] @relation("AttendanceDayEntryEnteredBy")
+  attendanceMonthsFinalized AttendanceMonth[]    @relation("AttendanceMonthFinalizedBy")
 }
 
 model Role {
@@ -4081,4 +4088,397 @@ model InventoryMonthlyAuditQtyLine {
 
   @@unique([auditId, productId, companyId, warehouseId])
   @@map("inventory_monthly_audit_qty_lines")
+}
+
+// ---------------------------------------------------------------------------
+// Attendance & Leave (docs/PRD-ATTENDANCE-LEAVE.md v0.5)
+// QR secret is NOT stored here: it is the server env var ATTENDANCE_QR_SECRET.
+// All dates marked @db.Date are Asia/Kolkata calendar dates; timestamps are UTC.
+// ---------------------------------------------------------------------------
+
+enum AttendanceEmployeeMode {
+  SELF
+  MANUAL
+}
+
+enum AttendancePunchType {
+  IN
+  OUT
+}
+
+enum AttendancePunchSource {
+  AUTO
+  MANUAL
+}
+
+enum AttendanceCorrectionType {
+  MISSING_IN
+  MISSING_OUT
+  WRONG_IN_TIME
+  WRONG_OUT_TIME
+  FORGOT_TO_PUNCH
+  WORKED_OUTSIDE_OFFICE
+}
+
+enum AttendanceCorrectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum AttendanceLeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+  CANCELLED
+}
+
+enum AttendanceLeaveCategory {
+  PERSONAL
+  MEDICAL
+  FAMILY
+  OTHER
+}
+
+enum AttendanceDayPart {
+  FULL_DAY
+  FIRST_HALF
+  SECOND_HALF
+}
+
+enum AttendanceDayEntryStatus {
+  PRESENT
+  LEAVE
+  ABSENT
+}
+
+enum AttendanceMonthState {
+  OPEN
+  FINALIZED
+}
+
+/// Single settings row (company-wide rules).
+model AttendanceSettings {
+  id                       String   @id @default(uuid()) @db.Uuid
+  qrRequired               Boolean  @default(false) @map("qr_required")
+  defaultShiftStart        String   @default("10:00") @map("default_shift_start")
+  defaultShiftEnd          String   @default("18:30") @map("default_shift_end")
+  lateGraceMinutes         Int      @default(5) @map("late_grace_minutes")
+  earlyGraceMinutes        Int      @default(0) @map("early_grace_minutes")
+  veryLateLimitMinutes     Int      @default(60) @map("very_late_limit_minutes")
+  marksPerPenalty          Int      @default(3) @map("marks_per_penalty")
+  penaltyDays              Decimal  @default(0.5) @map("penalty_days") @db.Decimal(5, 3)
+  absenceCostDays          Decimal  @default(1.25) @map("absence_cost_days") @db.Decimal(5, 3)
+  correctionWindowDays     Int      @default(7) @map("correction_window_days")
+  leaveBackdateWindowDays  Int      @default(7) @map("leave_backdate_window_days")
+  punchesPerWindow         Int      @default(10) @map("punches_per_window")
+  updatedById              String?  @map("updated_by") @db.Uuid
+  createdAt                DateTime @default(now()) @map("created_at")
+  updatedAt                DateTime @updatedAt @map("updated_at")
+
+  @@map("attendance_settings")
+}
+
+/// Office site. One in v1; locationId is kept on punches for future sites.
+model AttendanceLocation {
+  id               String   @id @default(uuid()) @db.Uuid
+  name             String
+  latitude         Float
+  longitude        Float
+  radiusM          Int      @default(100) @map("radius_m")
+  maxAccuracyM     Int      @default(100) @map("max_accuracy_m")
+  allowedIps       String[] @map("allowed_ips")
+  qrSecretVersion  Int      @default(1) @map("qr_secret_version")
+  isActive         Boolean  @default(true) @map("is_active")
+  createdAt        DateTime @default(now()) @map("created_at")
+  updatedAt        DateTime @updatedAt @map("updated_at")
+
+  employees AttendanceEmployee[]
+  punches   AttendancePunch[]
+  attempts  AttendanceAttempt[]
+
+  @@map("attendance_locations")
+}
+
+/// Everyone tracked for attendance. userId is null for MANUAL employees.
+model AttendanceEmployee {
+  id               String                 @id @default(uuid()) @db.Uuid
+  userId           String?                @unique @map("user_id") @db.Uuid
+  mode             AttendanceEmployeeMode @default(SELF)
+  name             String
+  employeeCode     String?                @unique @map("employee_code")
+  mobile           String?
+  designation      String?
+  reportsToId      String?                @map("reports_to_id") @db.Uuid
+  locationId       String?                @map("location_id") @db.Uuid
+  joinDate         DateTime               @map("join_date") @db.Date
+  exitDate         DateTime?              @map("exit_date") @db.Date
+  /// Date from which a linked MANUAL employee became SELF-punch.
+  selfPunchFrom    DateTime?              @map("self_punch_from") @db.Date
+  isActive         Boolean                @default(true) @map("is_active")
+  /// Current shift ("HH:mm", Asia/Kolkata). History lives in AttendanceEmployeeShift.
+  shiftStart       String                 @default("10:00") @map("shift_start")
+  shiftEnd         String                 @default("18:30") @map("shift_end")
+  /// Weekday numbers 0 = Sunday ... 6 = Saturday.
+  weeklyOffDays    Int[]                  @map("weekly_off_days")
+  createdById      String?                @map("created_by") @db.Uuid
+  createdAt        DateTime               @default(now()) @map("created_at")
+  updatedAt        DateTime               @updatedAt @map("updated_at")
+
+  user        User?                      @relation("AttendanceEmployeeUser", fields: [userId], references: [id])
+  reportsTo   User?                      @relation("AttendanceReportsTo", fields: [reportsToId], references: [id])
+  location    AttendanceLocation?        @relation(fields: [locationId], references: [id])
+  shifts      AttendanceEmployeeShift[]
+  punches     AttendancePunch[]
+  attempts    AttendanceAttempt[]
+  corrections AttendanceCorrection[]
+  leaves      AttendanceLeave[]
+  leaveDays   AttendanceLeaveDay[]
+  dayEntries  AttendanceDayEntry[]
+  snapshots   AttendanceMonthSnapshot[]
+
+  @@index([reportsToId])
+  @@index([mode, isActive])
+  @@map("attendance_employees")
+}
+
+/// Effective-from history so past dates keep the shift that applied then.
+model AttendanceEmployeeShift {
+  id            String   @id @default(uuid()) @db.Uuid
+  employeeId    String   @map("employee_id") @db.Uuid
+  effectiveFrom DateTime @map("effective_from") @db.Date
+  shiftStart    String   @map("shift_start")
+  shiftEnd      String   @map("shift_end")
+  weeklyOffDays Int[]    @map("weekly_off_days")
+  createdById   String?  @map("created_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  employee AttendanceEmployee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@unique([employeeId, effectiveFrom])
+  @@map("attendance_employee_shifts")
+}
+
+model AttendanceHoliday {
+  id          String   @id @default(uuid()) @db.Uuid
+  date        DateTime @unique @db.Date
+  name        String
+  note        String?
+  createdById String?  @map("created_by") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("attendance_holidays")
+}
+
+/// Append-only auto and manual logs. Voids set voidedAt; rows are never deleted.
+model AttendancePunch {
+  id           String                @id @default(uuid()) @db.Uuid
+  employeeId   String                @map("employee_id") @db.Uuid
+  /// Local (Asia/Kolkata) calendar date of the punch.
+  date         DateTime              @db.Date
+  type         AttendancePunchType
+  at           DateTime
+  source       AttendancePunchSource @default(AUTO)
+  locationId   String?               @map("location_id") @db.Uuid
+  latitude     Float?
+  longitude    Float?
+  accuracyM    Float?                @map("accuracy_m")
+  distanceM    Float?                @map("distance_m")
+  ip           String?
+  qrVerified   Boolean               @default(false) @map("qr_verified")
+  correctionId String?               @map("correction_id") @db.Uuid
+  dayEntryId   String?               @map("day_entry_id") @db.Uuid
+  reason       String?
+  createdById  String?               @map("created_by") @db.Uuid
+  voidedAt     DateTime?             @map("voided_at")
+  voidedById   String?               @map("voided_by") @db.Uuid
+  voidReason   String?               @map("void_reason")
+  createdAt    DateTime              @default(now()) @map("created_at")
+
+  employee   AttendanceEmployee    @relation(fields: [employeeId], references: [id])
+  location   AttendanceLocation?   @relation(fields: [locationId], references: [id])
+  correction AttendanceCorrection? @relation(fields: [correctionId], references: [id])
+  dayEntry   AttendanceDayEntry?   @relation(fields: [dayEntryId], references: [id])
+  createdBy  User?                 @relation("AttendancePunchCreatedBy", fields: [createdById], references: [id])
+
+  @@index([employeeId, date])
+  @@index([correctionId])
+  @@index([dayEntryId])
+  @@map("attendance_punches")
+}
+
+/// Rejected punch attempts (never count as presence).
+model AttendanceAttempt {
+  id          String              @id @default(uuid()) @db.Uuid
+  employeeId  String              @map("employee_id") @db.Uuid
+  locationId  String?             @map("location_id") @db.Uuid
+  at          DateTime            @default(now())
+  ip          String?
+  latitude    Float?
+  longitude   Float?
+  accuracyM   Float?              @map("accuracy_m")
+  distanceM   Float?              @map("distance_m")
+  /// IP, GPS, QR or RULE.
+  failedCheck String              @map("failed_check")
+  reason      String
+
+  employee AttendanceEmployee  @relation(fields: [employeeId], references: [id])
+  location AttendanceLocation? @relation(fields: [locationId], references: [id])
+
+  @@index([employeeId, at])
+  @@map("attendance_attempts")
+}
+
+model AttendanceCorrection {
+  id              String                     @id @default(uuid()) @db.Uuid
+  employeeId      String                     @map("employee_id") @db.Uuid
+  date            DateTime                   @db.Date
+  type            AttendanceCorrectionType
+  proposedIn      DateTime?                  @map("proposed_in")
+  proposedOut     DateTime?                  @map("proposed_out")
+  reason          String
+  attachmentUrl   String?                    @map("attachment_url")
+  status          AttendanceCorrectionStatus @default(PENDING)
+  approverId      String?                    @map("approver_id") @db.Uuid
+  decidedAt       DateTime?                  @map("decided_at")
+  decisionComment String?                    @map("decision_comment")
+  createdAt       DateTime                   @default(now()) @map("created_at")
+  updatedAt       DateTime                   @updatedAt @map("updated_at")
+
+  employee AttendanceEmployee @relation(fields: [employeeId], references: [id])
+  approver User?              @relation("AttendanceCorrectionApprover", fields: [approverId], references: [id])
+  punches  AttendancePunch[]
+
+  @@index([employeeId, date])
+  @@index([status])
+  @@map("attendance_corrections")
+}
+
+model AttendanceLeave {
+  id              String                  @id @default(uuid()) @db.Uuid
+  employeeId      String                  @map("employee_id") @db.Uuid
+  fromDate        DateTime                @map("from_date") @db.Date
+  toDate          DateTime                @map("to_date") @db.Date
+  dayPart         AttendanceDayPart       @default(FULL_DAY) @map("day_part")
+  category        AttendanceLeaveCategory
+  reason          String
+  status          AttendanceLeaveStatus   @default(PENDING)
+  approverId      String?                 @map("approver_id") @db.Uuid
+  decidedAt       DateTime?               @map("decided_at")
+  decisionComment String?                 @map("decision_comment")
+  cancelledById   String?                 @map("cancelled_by") @db.Uuid
+  cancelledAt     DateTime?               @map("cancelled_at")
+  cancelReason    String?                 @map("cancel_reason")
+  createdAt       DateTime                @default(now()) @map("created_at")
+  updatedAt       DateTime                @updatedAt @map("updated_at")
+
+  employee AttendanceEmployee   @relation(fields: [employeeId], references: [id])
+  approver User?                @relation("AttendanceLeaveApprover", fields: [approverId], references: [id])
+  days     AttendanceLeaveDay[]
+
+  @@index([employeeId, fromDate])
+  @@index([status])
+  @@map("attendance_leaves")
+}
+
+/// One row per leave date. isActive=false when voided (holiday declared, cancelled).
+/// Uniqueness of one active leave per employee+date is enforced in the service layer.
+model AttendanceLeaveDay {
+  id         String            @id @default(uuid()) @db.Uuid
+  leaveId    String            @map("leave_id") @db.Uuid
+  employeeId String            @map("employee_id") @db.Uuid
+  date       DateTime          @db.Date
+  dayPart    AttendanceDayPart @default(FULL_DAY) @map("day_part")
+  isActive   Boolean           @default(true) @map("is_active")
+  createdAt  DateTime          @default(now()) @map("created_at")
+
+  leave    AttendanceLeave    @relation(fields: [leaveId], references: [id], onDelete: Cascade)
+  employee AttendanceEmployee @relation(fields: [employeeId], references: [id])
+
+  @@unique([leaveId, date])
+  @@index([employeeId, date])
+  @@map("attendance_leave_days")
+}
+
+/// Daily mark for Manual employees. PRESENT entries also write MANUAL punches.
+model AttendanceDayEntry {
+  id          String                   @id @default(uuid()) @db.Uuid
+  employeeId  String                   @map("employee_id") @db.Uuid
+  date        DateTime                 @db.Date
+  status      AttendanceDayEntryStatus
+  dayPart     AttendanceDayPart        @default(FULL_DAY) @map("day_part")
+  inAt        DateTime?                @map("in_at")
+  outAt       DateTime?                @map("out_at")
+  reason      String?
+  enteredById String                   @map("entered_by") @db.Uuid
+  voidedAt    DateTime?                @map("voided_at")
+  voidedById  String?                  @map("voided_by") @db.Uuid
+  voidReason  String?                  @map("void_reason")
+  createdAt   DateTime                 @default(now()) @map("created_at")
+
+  employee  AttendanceEmployee @relation(fields: [employeeId], references: [id])
+  enteredBy User                @relation("AttendanceDayEntryEnteredBy", fields: [enteredById], references: [id])
+  punches   AttendancePunch[]
+
+  @@index([employeeId, date])
+  @@map("attendance_day_entries")
+}
+
+model AttendanceMonth {
+  id            String               @id @default(uuid()) @db.Uuid
+  /// "YYYY-MM"
+  month         String               @unique
+  state         AttendanceMonthState @default(OPEN)
+  /// Increments on every finalize; matches AttendanceMonthSnapshot.version.
+  version       Int                  @default(0)
+  finalizedById String?              @map("finalized_by") @db.Uuid
+  finalizedAt   DateTime?            @map("finalized_at")
+  reopenedById  String?              @map("reopened_by") @db.Uuid
+  reopenedAt    DateTime?            @map("reopened_at")
+  reopenReason  String?              @map("reopen_reason")
+  createdAt     DateTime             @default(now()) @map("created_at")
+  updatedAt     DateTime             @updatedAt @map("updated_at")
+
+  finalizedBy User?                     @relation("AttendanceMonthFinalizedBy", fields: [finalizedById], references: [id])
+  snapshots   AttendanceMonthSnapshot[]
+
+  @@map("attendance_months")
+}
+
+/// Finalized per-employee figures. Previous versions are kept on reopen.
+model AttendanceMonthSnapshot {
+  id               String   @id @default(uuid()) @db.Uuid
+  monthId          String   @map("month_id") @db.Uuid
+  month            String
+  employeeId       String   @map("employee_id") @db.Uuid
+  version          Int
+  calendarDays     Int      @map("calendar_days")
+  presentDays      Decimal  @map("present_days") @db.Decimal(6, 3)
+  halfDays         Int      @map("half_days")
+  leaveDays        Decimal  @map("leave_days") @db.Decimal(6, 3)
+  holidayDays      Int      @map("holiday_days")
+  weeklyOffDays    Int      @map("weekly_off_days")
+  absentDays       Int      @map("absent_days")
+  incompleteDays   Int      @map("incomplete_days")
+  veryLateDays     Int      @map("very_late_days")
+  lateMarks        Int      @map("late_marks")
+  earlyMarks       Int      @map("early_marks")
+  absenceDeduction Decimal  @map("absence_deduction") @db.Decimal(7, 3)
+  halfDayDeduction Decimal  @map("half_day_deduction") @db.Decimal(7, 3)
+  penaltyDeduction Decimal  @map("penalty_deduction") @db.Decimal(7, 3)
+  totalDeductions  Decimal  @map("total_deductions") @db.Decimal(7, 3)
+  payableDays      Decimal  @map("payable_days") @db.Decimal(7, 3)
+  /// Day-by-day breakdown and the settings used.
+  detail           Json?
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  monthRef AttendanceMonth    @relation(fields: [monthId], references: [id], onDelete: Cascade)
+  employee AttendanceEmployee @relation(fields: [employeeId], references: [id])
+
+  @@unique([month, employeeId, version])
+  @@index([employeeId])
+  @@map("attendance_month_snapshots")
 }

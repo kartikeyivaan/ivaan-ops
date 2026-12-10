@@ -8,7 +8,7 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Menu, X } from "lucide-react";
 import { getActiveSessionCompany, isIseCompany, isProjectsCompany } from "@/lib/company-scope";
 import { canViewMonthlyAudit } from "@/lib/monthly-serial-audit-permissions";
-import { canAccessNav, NAV_GROUPS, NAV_ITEMS } from "@/lib/rbac";
+import { canAccessNav, isAttendanceDisplayOnly, NAV_GROUPS, NAV_ITEMS } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 import { CompanySwitcher } from "@/components/layout/company-switcher";
 import { IvaanLogo } from "@/components/layout/ivaan-logo";
@@ -103,6 +103,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const roles = session?.user?.roles ?? [];
   const isDemoUser = Boolean(session?.user?.isDemo);
+  // The QR display login has no company and may not call the notifications API (middleware blocks it).
+  const hideNotifications = isDemoUser || isAttendanceDisplayOnly(roles);
   const activeCompany = getActiveSessionCompany(session ?? null);
   const showProjectsNav = !activeCompany || isProjectsCompany(activeCompany);
   const showDocGenNav = !activeCompany || isIseCompany(activeCompany);
@@ -164,7 +166,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <BrandBlock compact />
             </div>
             <div className="flex items-center gap-2">
-              {!isDemoUser ? <NotificationBell /> : null}
+              {!hideNotifications ? <NotificationBell /> : null}
               <SignOutButton compact />
             </div>
           </div>
@@ -182,7 +184,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
           <div className="flex shrink-0 items-center gap-3">
             {showCompanySwitcher ? <CompanySwitcher /> : null}
-            {!isDemoUser ? <NotificationBell /> : null}
+            {!hideNotifications ? <NotificationBell /> : null}
             <div className="hidden text-right md:block">
               <p className="text-sm font-medium text-slate-900">{session?.user?.name}</p>
               <p className="text-xs text-slate-500">{roles.join(", ")}</p>

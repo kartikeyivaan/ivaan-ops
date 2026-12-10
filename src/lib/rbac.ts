@@ -9,11 +9,47 @@ export const ROLES = {
   ACCOUNTS: "Accounts",
   SERVICE_EXECUTIVE: "Service Executive",
   DOCUMENTATION_EXECUTIVE: "Documentation Executive",
+  HR: "HR",
+  ATTENDANCE_DISPLAY: "Attendance Display",
 } as const;
 
 export type RoleName = (typeof ROLES)[keyof typeof ROLES];
 
 export const ALL_ROLES: RoleName[] = Object.values(ROLES);
+
+/**
+ * Every role except the dedicated QR display login. Use for any screen a normal
+ * employee may open. "Attendance Display" may open the QR display page only
+ * (enforced in src/middleware.ts).
+ */
+export const STAFF_ROLES: RoleName[] = ALL_ROLES.filter(
+  (role) => role !== ROLES.ATTENDANCE_DISPLAY,
+);
+
+export const ATTENDANCE_DISPLAY_HOME = "/attendance/qr-display";
+
+/** Path prefixes the Attendance Display role may reach (pages and APIs). */
+export const ATTENDANCE_DISPLAY_ALLOWED_PATHS = [
+  "/attendance/qr-display",
+  "/api/attendance/qr",
+  "/api/auth",
+  "/change-password",
+  "/api/users/me/password",
+] as const;
+
+/** True when the role list is the dedicated QR display login (and nothing else). */
+export function isAttendanceDisplayOnly(userRoles: string[]): boolean {
+  return (
+    userRoles.includes(ROLES.ATTENDANCE_DISPLAY) &&
+    !userRoles.some((role) => role !== ROLES.ATTENDANCE_DISPLAY)
+  );
+}
+
+export function canAttendanceDisplayAccessPath(pathname: string): boolean {
+  return ATTENDANCE_DISPLAY_ALLOWED_PATHS.some(
+    (path) => pathname === path || pathname.startsWith(`${path}/`),
+  );
+}
 
 export const NAV_GROUPS = [
   "Overview",
@@ -24,6 +60,7 @@ export const NAV_GROUPS = [
   "Reports",
   "Accounts",
   "Documents",
+  "Attendance",
   "Admin",
 ] as const;
 
@@ -37,9 +74,9 @@ export type NavItem = {
 };
 
 export const NAV_ITEMS: NavItem[] = [
-  { label: "Dashboard", href: "/dashboard", group: "Overview", roles: ALL_ROLES },
-  { label: "Tasks", href: "/tasks", group: "Overview", roles: ALL_ROLES },
-  { label: "Help & Learning", href: "/help", group: "Overview", roles: ALL_ROLES },
+  { label: "Dashboard", href: "/dashboard", group: "Overview", roles: STAFF_ROLES },
+  { label: "Tasks", href: "/tasks", group: "Overview", roles: STAFF_ROLES },
+  { label: "Help & Learning", href: "/help", group: "Overview", roles: STAFF_ROLES },
   {
     label: "Approvals",
     href: "/approvals",
@@ -50,6 +87,7 @@ export const NAV_ITEMS: NavItem[] = [
       ROLES.PROJECTS_MANAGER,
       ROLES.PURCHASE,
       ROLES.ACCOUNTS,
+      ROLES.HR,
     ],
   },
   {
@@ -194,7 +232,7 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Inwarded Lots",
     href: "/accounts/inwarded-lots",
     group: "Inventory",
-    roles: [ROLES.SUPER_ADMIN, ROLES.ACCOUNTS],
+    roles: [ROLES.SUPER_ADMIN, ROLES.ACCOUNTS, ROLES.DOCUMENTATION_EXECUTIVE],
   },
   {
     label: "Product In / Out",
@@ -361,6 +399,44 @@ export const NAV_ITEMS: NavItem[] = [
     href: "/documents/letters",
     group: "Documents",
     roles: [ROLES.SUPER_ADMIN],
+  },
+  {
+    label: "Attendance",
+    href: "/attendance",
+    group: "Attendance",
+    roles: STAFF_ROLES,
+  },
+  {
+    label: "Attendance Team",
+    href: "/attendance/team",
+    group: "Attendance",
+    // Managers are decided by reporting line, so every staff role may open it.
+    roles: STAFF_ROLES,
+  },
+  {
+    label: "Manual Attendance",
+    href: "/attendance/manual",
+    group: "Attendance",
+    roles: [ROLES.SUPER_ADMIN, ROLES.HR],
+  },
+  {
+    label: "Attendance Reports",
+    href: "/attendance/reports",
+    group: "Attendance",
+    // Data is scoped in the API: own row plus direct reports for non-HR; everyone for HR and Super Admin.
+    roles: STAFF_ROLES,
+  },
+  {
+    label: "QR Display",
+    href: "/attendance/qr-display",
+    group: "Attendance",
+    roles: [ROLES.SUPER_ADMIN, ROLES.ATTENDANCE_DISPLAY],
+  },
+  {
+    label: "Attendance Admin",
+    href: "/admin/attendance",
+    group: "Admin",
+    roles: [ROLES.SUPER_ADMIN, ROLES.HR],
   },
   {
     label: "Users",

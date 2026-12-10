@@ -23,9 +23,27 @@ export const APPROVALS_INBOX_ROLES: RoleName[] = [
   ROLES.PROJECTS_MANAGER,
   ROLES.PURCHASE,
   ROLES.ACCOUNTS,
+  ROLES.HR,
 ];
 
-export function canAccessApprovalsInbox(userRoles: string[]): boolean {
+/**
+ * HR and reporting managers of attendance employees may open the inbox; the
+ * listing itself only returns attendance items they may decide. Pass
+ * `isAttendanceManager` (see isAttendanceReportingManager) for non-HR managers.
+ */
+export function canAccessApprovalsInbox(
+  userRoles: string[],
+  opts: { isAttendanceManager?: boolean } = {},
+): boolean {
+  return (
+    opts.isAttendanceManager === true ||
+    userRoles.includes(ROLES.HR) ||
+    canApproveAnyWorkflow(userRoles)
+  );
+}
+
+/** Approval workflows other than attendance requests (these need an active company). */
+export function canApproveAnyWorkflow(userRoles: string[]): boolean {
   return (
     canApproveQuotationPricing(userRoles) ||
     canApproveBooking(userRoles) ||

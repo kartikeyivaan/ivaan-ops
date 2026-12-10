@@ -6,7 +6,7 @@ import { canViewDispatches } from "@/lib/dispatch-permissions";
 import { calculateOutstanding as calculatePiOutstanding } from "@/lib/proforma-invoices";
 import { calculateOutstanding as calculateReportOutstanding } from "@/lib/reports";
 import { getFinancialYear } from "@/lib/inventory";
-import { ALL_ROLES, canAccessNav, NAV_ITEMS, ROLES } from "@/lib/rbac";
+import { canAccessNav, NAV_ITEMS, ROLES, STAFF_ROLES } from "@/lib/rbac";
 
 const COMPANY_ISE = "ise-company-id";
 const COMPANY_PCMV = "pcmv-company-id";
@@ -20,7 +20,7 @@ describe("UAT — navigation matrix", () => {
 
   it("allows all roles to access dashboard", () => {
     const dashboard = NAV_ITEMS.find((item) => item.href === "/dashboard")!;
-    for (const role of ALL_ROLES) {
+    for (const role of STAFF_ROLES) {
       expect(canAccessNav([role], dashboard)).toBe(true);
     }
   });
@@ -28,7 +28,7 @@ describe("UAT — navigation matrix", () => {
   it("allows all roles to access tasks", () => {
     const tasks = NAV_ITEMS.find((item) => item.href === "/tasks")!;
     expect(tasks).toBeTruthy();
-    for (const role of ALL_ROLES) {
+    for (const role of STAFF_ROLES) {
       expect(canAccessNav([role], tasks)).toBe(true);
     }
   });

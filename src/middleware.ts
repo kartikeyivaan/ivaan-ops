@@ -1,7 +1,12 @@
 import NextAuth from "next-auth";
 import { authConfig } from "@/lib/auth.config";
 import { isAllCompaniesScope } from "@/lib/company-scope";
-import { ROLES } from "@/lib/rbac";
+import {
+  ATTENDANCE_DISPLAY_HOME,
+  canAttendanceDisplayAccessPath,
+  isAttendanceDisplayOnly,
+  ROLES,
+} from "@/lib/rbac";
 import { NextResponse } from "next/server";
 
 const { auth } = NextAuth(authConfig);
@@ -44,9 +49,27 @@ export default auth((request) => {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 
+  // The dedicated QR display login may open the QR page only. It has no company,
+  // so this runs before the company-selection redirect below.
+  if (isAttendanceDisplayOnly(session.user.roles ?? [])) {
+    if (canAttendanceDisplayAccessPath(pathname)) {
+      return NextResponse.next();
+    }
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json(
+        { code: "FORBIDDEN", message: "This login can only open the QR display." },
+        { status: 403 },
+      );
+    }
+    return NextResponse.redirect(new URL(ATTENDANCE_DISPLAY_HOME, request.url));
+  }
+
   if (pathname.startsWith("/admin")) {
     const isAdmin = session.user.roles?.includes(ROLES.SUPER_ADMIN);
-    if (!isAdmin && !pathname.startsWith("/admin/warehouses")) {
+    const isHrAttendanceAdmin =
+      session.user.roles?.includes(ROLES.HR) &&
+      pathname.startsWith("/admin/attendance");
+    if (!isAdmin && !isHrAttendanceAdmin && !pathname.startsWith("/admin/warehouses")) {
       return NextResponse.redirect(new URL("/dashboard", request.url));
     }
   }

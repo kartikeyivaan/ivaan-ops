@@ -92,6 +92,13 @@ function approveEndpoint(item: PendingApprovalItem): { url: string; body?: objec
         url: `/api/product-rate-changes/${item.moduleId}/approve`,
         body: {},
       };
+    case "ATTENDANCE_CORRECTION":
+      return {
+        url: `/api/attendance/corrections/${item.id}/decision`,
+        body: { decision: "APPROVE" },
+      };
+    case "ATTENDANCE_LEAVE":
+      return { url: `/api/attendance/leaves/${item.id}/decision`, body: { decision: "APPROVE" } };
   }
 }
 
@@ -157,6 +164,16 @@ function rejectEndpoint(
       return {
         url: `/api/product-rate-changes/${item.moduleId}/reject`,
         body: { reason },
+      };
+    case "ATTENDANCE_CORRECTION":
+      return {
+        url: `/api/attendance/corrections/${item.id}/decision`,
+        body: { decision: "REJECT", comment: reason },
+      };
+    case "ATTENDANCE_LEAVE":
+      return {
+        url: `/api/attendance/leaves/${item.id}/decision`,
+        body: { decision: "REJECT", comment: reason },
       };
   }
 }

@@ -39,6 +39,7 @@ import { buildOpeningStockApprovalReasonMap } from "@/lib/opening-stock-approval
 import { buildPiEditApprovalReasonMap } from "@/lib/pi-edit-approval-reason";
 import { buildProductRateChangeApprovalReasonMap } from "@/lib/product-rate-change-approval-reason";
 import { buildProjectMaterialReasonFromRemarks } from "@/lib/project-material-approval-reason";
+import { listPendingAttendanceApprovals } from "@/lib/attendance-approvals";
 import { calculateOutstanding } from "@/lib/proforma-invoices";
 import { buildQuotationPriceApprovalReasonMap } from "@/lib/quotation-approval-reason";
 
@@ -58,7 +59,9 @@ export type ApprovalType =
   | "CROSS_COMPANY_TRANSFER"
   | "INCOMING_LOT_EDIT"
   | "PRODUCT_RATE_CHANGE"
-  | "CUSTOMER_REFUND";
+  | "CUSTOMER_REFUND"
+  | "ATTENDANCE_CORRECTION"
+  | "ATTENDANCE_LEAVE";
 
 export type PendingApprovalItem = {
   id: string;
@@ -107,6 +110,8 @@ const TYPE_LABELS: Record<ApprovalType, string> = {
   INCOMING_LOT_EDIT: "Incoming lot edit",
   PRODUCT_RATE_CHANGE: "Product rate change",
   CUSTOMER_REFUND: "Customer refund",
+  ATTENDANCE_CORRECTION: "Attendance correction",
+  ATTENDANCE_LEAVE: "Leave request",
 };
 
 export function approvalTypeLabel(type: ApprovalType): string {
@@ -658,6 +663,10 @@ export async function listPendingApprovals(
     ),
   );
   let items: PendingApprovalItem[] = groups.flat();
+  if (userId) {
+    // Attendance requests are company-independent; the helper scopes them to what this user may decide.
+    items = [...items, ...(await listPendingAttendanceApprovals(prisma, userId, userRoles))];
+  }
   if (canApproveProductRateChange(userRoles) && userId) {
     items = [...items, ...(await listPendingProductRateChangeApprovals(prisma, userId))];
   }

@@ -337,6 +337,15 @@ export async function decideLeave(
     if (claim.count === 0) throw alreadyDecidedError("decided");
 
     if (input.decision === "APPROVE") {
+      // Re-check inside the transaction so a concurrent finalize or overlapping approval cannot slip through.
+      await assertMonthsOpen(tx, dates);
+      await assertNoConflicts(tx, {
+        employeeId: row.employeeId,
+        dates,
+        dayPart: row.dayPart,
+        excludeLeaveId: row.id,
+        checkPending: false,
+      });
       await tx.attendanceLeaveDay.createMany({
         data: dates.map((d) => ({
           leaveId: row.id,
@@ -368,7 +377,7 @@ export async function decideLeave(
       message: `Your leave ${from}${to !== from ? ` to ${to}` : ""} was ${status.toLowerCase()}${comment ? `: ${comment}` : "."}`,
     });
     return { id: row.id, status, dates };
-  });
+  }, { isolationLevel: "Serializable" });
 }
 
 // ------------------------------------------------------------------ cancel

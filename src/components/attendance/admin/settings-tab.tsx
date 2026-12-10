@@ -60,11 +60,13 @@ export function SettingsTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
   const [ok, setOk] = React.useState<string | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [geoBusy, setGeoBusy] = React.useState(false);
+  const [detectedIp, setDetectedIp] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    apiJson<{ settings: Settings; location: Loc; canEdit: boolean }>("/api/attendance/settings")
+    apiJson<{ settings: Settings; location: Loc; canEdit: boolean; detectedIp: string | null }>("/api/attendance/settings")
       .then((d) => {
         setCanEdit(d.canEdit);
+        setDetectedIp(d.detectedIp);
         if (d.location) {
           setLoc({
             name: d.location.name,
@@ -191,6 +193,12 @@ export function SettingsTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
               className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 disabled:opacity-50"
               placeholder="203.0.113.10&#10;198.51.100.0/24"
             />
+            <p className="mt-1 text-xs text-slate-500">
+              {detectedIp
+                ? `The server sees your IP as ${detectedIp}. Open this page on the office network and check it matches an entry above.`
+                : "The server could not read your IP. Check ATTENDANCE_TRUSTED_IP_HEADER."}{" "}
+              If it shows your CDN or proxy address instead, set ATTENDANCE_TRUSTED_PROXY_HOPS to the number of trusted proxies in front of the app.
+            </p>
           </div>
         </CardContent>
       </Card>

@@ -1,8 +1,9 @@
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
-import { isValidIpOrCidr } from "@/lib/attendance-geo";
+import { extractClientIp, isValidIpOrCidr } from "@/lib/attendance-geo";
 import { canManageAttendanceAdmin, canManageAttendanceSettings } from "@/lib/attendance-permissions";
 import { getActiveLocation, getOrCreateAttendanceSettings } from "@/lib/attendance-punch-service";
 import { prisma } from "@/lib/prisma";
@@ -72,6 +73,8 @@ export async function GET() {
     settings: serializeSettings(settings),
     location,
     canEdit: canManageAttendanceSettings(session.user.roles),
+    // The IP the server sees for this request, so setup (and ATTENDANCE_TRUSTED_PROXY_HOPS) can be checked.
+    detectedIp: extractClientIp(await headers()),
   });
 }
 

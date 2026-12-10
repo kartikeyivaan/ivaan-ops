@@ -163,6 +163,10 @@ export async function finalizeMonth(
   const version = (existing?.version ?? 0) + 1;
   return db.$transaction(async (tx) => {
     // Computed inside the transaction so figures and the FINALIZED state commit together.
+    const current = await tx.attendanceMonth.findUnique({ where: { month } });
+    if (current?.state === "FINALIZED") {
+      throw new AttendanceServiceError("ALREADY_FINALIZED", `Month ${month} is already finalized.`, 409);
+    }
     const figures: Array<{ employeeId: string; figures: MonthSnapshotFigures }> = [];
     for (const e of employees) {
       figures.push({ employeeId: e.id, figures: await compute(e.id, month, { closing: true, tx }) });
@@ -208,7 +212,7 @@ export async function finalizeMonth(
       reason: "Month finalized",
     });
     return { month, state: "FINALIZED" as const, version, employees: figures.length };
-  }, { timeout: 120_000, maxWait: 10_000 });
+  }, { timeout: 120_000, maxWait: 10_000, isolationLevel: "Serializable" });
 }
 
 export async function reopenMonth(

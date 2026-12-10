@@ -57,6 +57,12 @@ export function attendanceRequestErrorResponse(error: unknown, context: string) 
       { status: error.status },
     );
   }
+  if ((error as { code?: string } | null)?.code === "P2034") {
+    return NextResponse.json(
+      { code: "CONFLICT", message: "Another change was being saved. Please try again." },
+      { status: 409 },
+    );
+  }
   console.error(`${context} failed`, error);
   return NextResponse.json(
     { code: "INTERNAL_ERROR", message: "Something went wrong." },
@@ -559,6 +565,12 @@ export async function decideCorrection(
 
     let punches: { id: string; type: AttendancePunchType; at: Date }[] = [];
     if (input.decision === "APPROVE") {
+      // Re-check inside the transaction so a concurrent finalize cannot slip through.
+      await assertMonthsOpen(tx, [dateStr]);
+      await assertPunchOrder(tx, row.employeeId, dateStr, {
+        inAt: row.proposedIn,
+        outAt: row.proposedOut,
+      });
       punches = await writeManualPunches(tx, {
         employeeId: row.employeeId,
         date: dateStr,
@@ -595,7 +607,7 @@ export async function decideCorrection(
     });
 
     return { id: row.id, status, punches };
-  });
+  }, { isolationLevel: "Serializable" });
 }
 
 // --------------------------------------------------------------------- list

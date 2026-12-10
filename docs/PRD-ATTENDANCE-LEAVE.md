@@ -506,7 +506,7 @@ Design notes:
 
 ## 17. Security and privacy
 
-- **IP source:** the IP is read only from the hosting platform's trusted forwarded header. Client-supplied headers are ignored.
+- **IP source:** the IP is read only from the hosting platform's trusted forwarded header. Client-supplied headers are ignored. The number of trusted proxies in front of the app is set with `ATTENDANCE_TRUSTED_PROXY_HOPS` (default 1; use 2 behind a CDN plus the host), and the admin page shows the IP the server detects so setup can be verified.
 - **Spoofing:** GPS can be faked on a rooted or developer-modified device. The IP and rotating QR checks are the backstop. The attempt log records distance and IP for review.
 - **Time:** only server time is recorded. The device clock is never trusted.
 - **Location privacy:** location is read only when the employee taps a punch. Coordinates are stored with the punch and shown only to the employee, their manager and Super Admin. A short notice appears on first use.

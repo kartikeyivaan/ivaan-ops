@@ -1,9 +1,12 @@
+import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "@/lib/auth";
+import { extractClientIp, matchesAllowedIp } from "@/lib/attendance-geo";
 import { canShowQrDisplay } from "@/lib/attendance-permissions";
 import { QR_WINDOW_SECONDS, createQrToken, getQrSecret } from "@/lib/attendance-qr";
 import { getActiveLocation, getOrCreateAttendanceSettings } from "@/lib/attendance-punch-service";
 import { prisma } from "@/lib/prisma";
+import { isAttendanceDisplayOnly } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -24,6 +27,17 @@ export async function GET() {
       { qrRequired: false, officeName: location?.name ?? null },
       { headers: NO_STORE },
     );
+  }
+  // The token proves physical presence: only the dedicated display login may fetch it from anywhere.
+  // A Super Admin session gets it only from an allowed office IP, never remotely.
+  if (!isAttendanceDisplayOnly(session.user.roles)) {
+    const clientIp = extractClientIp(await headers());
+    if (!location || !matchesAllowedIp(clientIp, location.allowedIps)) {
+      return NextResponse.json(
+        { code: "FORBIDDEN", message: "The QR code can be shown only by the display login or from the office network." },
+        { status: 403, headers: NO_STORE },
+      );
+    }
   }
   if (!location) {
     return NextResponse.json(

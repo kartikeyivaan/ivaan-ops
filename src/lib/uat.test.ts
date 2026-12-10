@@ -64,11 +64,11 @@ describe("UAT — navigation matrix", () => {
     expect(canAccessNav([ROLES.WAREHOUSE], warehouses)).toBe(false);
   });
 
-  it("allows purchase and super admin to access vendor management", () => {
+  it("allows purchase, warehouse and super admin to access vendor management", () => {
     const purchase = NAV_ITEMS.find((item) => item.href === "/purchase")!;
     expect(canAccessNav([ROLES.PURCHASE], purchase)).toBe(true);
     expect(canAccessNav([ROLES.SUPER_ADMIN], purchase)).toBe(true);
-    expect(canAccessNav([ROLES.WAREHOUSE], purchase)).toBe(false);
+    expect(canAccessNav([ROLES.WAREHOUSE], purchase)).toBe(true);
   });
 });
 

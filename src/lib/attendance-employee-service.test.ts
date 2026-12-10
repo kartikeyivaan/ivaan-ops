@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- hand-rolled Prisma mocks */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/audit", () => ({ writeAuditLogTx: vi.fn(async () => ({})) }));

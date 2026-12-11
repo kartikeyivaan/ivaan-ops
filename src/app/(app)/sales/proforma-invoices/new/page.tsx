@@ -27,7 +27,7 @@ export default async function NewProformaInvoicePage({ searchParams }: PageProps
   const params = await searchParams;
   const [customers, products] = await Promise.all([
     listCustomers(prisma, companyId, { status: "ACTIVE", unpaged: true }),
-    listProducts(prisma, companyId, { isActive: true }),
+    listProducts(prisma, companyId, { isActive: true }, { includeStock: false }),
   ]);
 
   return (

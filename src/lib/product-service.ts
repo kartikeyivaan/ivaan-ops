@@ -12,7 +12,7 @@ import {
   resolveSerialTracking,
   type KitBomLineForName,
 } from "@/lib/products";
-import { decimalToNumber, type StockSummary } from "@/lib/inventory";
+import { decimalToNumber, emptyStockSummary, type StockSummary } from "@/lib/inventory";
 import { getProductStockSummary } from "@/lib/inventory-service";
 import { isProductPriceEffectiveOn } from "@/lib/quotations";
 
@@ -160,6 +160,12 @@ export async function listProducts(
     brandId?: string;
     isActive?: boolean;
   },
+  /**
+   * Counting stock costs several queries per product per warehouse. Pass
+   * `includeStock: false` when the caller does not show stock; every product
+   * then reports zero stock.
+   */
+  options: { includeStock?: boolean } = {},
 ) {
   const where: Prisma.ProductWhereInput = {
     ...(filters.isActive !== undefined ? { isActive: filters.isActive } : {}),
@@ -182,7 +188,11 @@ export async function listProducts(
     orderBy: { displayName: "asc" },
   });
 
-  return Promise.all(products.map((product) => serializeProduct(prisma, product, companyId)));
+  const skippedStock = options.includeStock === false ? emptyStockSummary() : undefined;
+
+  return Promise.all(
+    products.map((product) => serializeProduct(prisma, product, companyId, skippedStock)),
+  );
 }
 
 export async function getProductById(

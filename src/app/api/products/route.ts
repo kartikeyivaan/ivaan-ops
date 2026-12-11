@@ -41,7 +41,9 @@ export async function GET(request: Request) {
     return errorResponse("VALIDATION_ERROR", "Invalid search filters.", 400, parsed.error.flatten());
   }
 
-  const products = await listProducts(prisma, companyId, parsed.data);
+  const products = await listProducts(prisma, companyId, parsed.data, {
+    includeStock: searchParams.get("includeStock") !== "false",
+  });
   return NextResponse.json(products);
 }
 

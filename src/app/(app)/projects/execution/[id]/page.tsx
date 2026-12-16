@@ -36,7 +36,7 @@ export default async function ProjectExecutionDetailPage({ params }: PageProps) 
   try {
     const [project, products, dispatches, linkedPurchaseRequests] = await Promise.all([
       getProjectById(prisma, companyId, id),
-      listProducts(prisma, companyId, { isActive: true }),
+      listProducts(prisma, companyId, { isActive: true }, { includeStock: false }),
       listProjectDispatchHistory(prisma, companyId, id),
       canViewLinkedPurchaseRequests(session.user.roles)
         ? listLinkedPurchaseRequests(prisma, companyId, id)

@@ -90,7 +90,7 @@ export function ProductRateChangeDetail({
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/products?isActive=true")
+    fetch("/api/products?isActive=true&includeStock=false")
       .then((response) => response.json())
       .then((data) => {
         if (cancelled || !Array.isArray(data)) return;

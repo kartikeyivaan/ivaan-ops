@@ -42,7 +42,7 @@ export default async function ReviseQuotationPage({ params }: PageProps) {
 
   const [customers, products, salesExecutives] = await Promise.all([
     listCustomers(prisma, companyId, { status: "ACTIVE", unpaged: true }),
-    listProducts(prisma, companyId, { isActive: true }),
+    listProducts(prisma, companyId, { isActive: true }, { includeStock: false }),
     prisma.user.findMany({
       where: {
         status: "ACTIVE",

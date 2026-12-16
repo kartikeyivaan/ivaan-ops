@@ -39,7 +39,7 @@ export default async function EditProformaInvoicePage({ params }: PageProps) {
 
   const [customers, products] = await Promise.all([
     listCustomers(prisma, companyId, { status: "ACTIVE", unpaged: true }),
-    listProducts(prisma, companyId, { isActive: true }),
+    listProducts(prisma, companyId, { isActive: true }, { includeStock: false }),
   ]);
 
   const customerOptions = customers.items.map((customer) => ({

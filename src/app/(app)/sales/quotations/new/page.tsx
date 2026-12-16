@@ -34,7 +34,7 @@ export default async function NewQuotationPage({ searchParams }: PageProps) {
   const [customers, products, salesExecutives] = companyId
     ? await Promise.all([
         listCustomers(prisma, companyId, { status: "ACTIVE", unpaged: true }),
-        listProducts(prisma, companyId, { isActive: true }),
+        listProducts(prisma, companyId, { isActive: true }, { includeStock: false }),
         prisma.user.findMany({
           where: {
             status: "ACTIVE",

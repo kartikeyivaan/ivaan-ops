@@ -14,6 +14,7 @@ import {
   commercialValuesByDispatchLine,
   loadKitBomMapForDispatches,
 } from "@/lib/dispatch-value";
+import { completeRevisedEarlyInvoice } from "@/lib/early-invoice-service";
 import { decimalToNumber } from "@/lib/inventory";
 import { roundMoney } from "@/lib/quotations";
 
@@ -42,6 +43,7 @@ const include = {
   customer: { select: { id: true, customerName: true } },
   recordedBy: { select: { id: true, name: true } },
   documentation: { select: { id: true, status: true } },
+  earlyInvoiceRequest: { select: { invoiceNumber: true } },
 } as const;
 
 const detailInclude = {
@@ -290,8 +292,21 @@ export async function recordInvoice(
         attachmentUrl: input.attachmentUrl,
         recordedById: input.recordedById,
         recordedAt: new Date(),
+        correctionNote: null,
       },
     });
+
+    // A revised number against a short dispatch replaces the early invoice.
+    if (
+      handover.status === InvoiceHandoverStatus.CORRECTION_REQUIRED &&
+      handover.earlyInvoiceRequestId
+    ) {
+      await completeRevisedEarlyInvoice(tx, {
+        requestId: handover.earlyInvoiceRequestId,
+        invoiceNumber,
+        invoiceDate: input.invoiceDate,
+      });
+    }
 
     const existingDocumentation = await tx.documentationRecord.findUnique({
       where: { dispatchId: handover.dispatchId },

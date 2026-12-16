@@ -26,9 +26,10 @@ export type InvoiceHandoverDetail = {
   invoiceDate: string | null;
   customer: { id: string; customerName: string };
   dispatch: {
-    id: string;
-    dcNo: string;
-    dispatchDate: string;
+    /** Null for an early invoice request: there is no delivery challan yet. */
+    id: string | null;
+    dcNo: string | null;
+    dispatchDate: string | null;
     vehicleNo: string | null;
     driverName: string | null;
     receiverName: string | null;
@@ -73,9 +74,12 @@ export type InvoiceHandoverDetail = {
 
 export function InvoiceHandoverDetailDialog({
   handoverId,
+  early = false,
   onClose,
 }: {
+  /** Handover id, or the early invoice request id when `early`. */
   handoverId: string;
+  early?: boolean;
   onClose: () => void;
 }) {
   const [detail, setDetail] = useState<InvoiceHandoverDetail | null>(null);
@@ -87,7 +91,9 @@ export function InvoiceHandoverDetailDialog({
     async function load() {
       setLoading(true);
       setError("");
-      const response = await fetch(`/api/accounts/invoice-queue/${handoverId}`);
+      const response = await fetch(
+        `/api/accounts/${early ? "early-invoices" : "invoice-queue"}/${handoverId}`,
+      );
       const data = await response.json();
       if (cancelled) return;
       if (!response.ok) {
@@ -103,7 +109,7 @@ export function InvoiceHandoverDetailDialog({
     return () => {
       cancelled = true;
     };
-  }, [handoverId]);
+  }, [handoverId, early]);
 
   return (
     <Modal onClose={onClose} size="2xl">
@@ -111,7 +117,7 @@ export function InvoiceHandoverDetailDialog({
         title={detail?.customer.customerName ?? "Handover details"}
         description={
           detail
-            ? `${detail.dispatch.dcNo} · PI ${detail.proformaInvoice.piNo}`
+            ? `${detail.dispatch.dcNo ?? "Early invoice"} · PI ${detail.proformaInvoice.piNo}`
             : "Loading dispatch and payment details…"
         }
         onClose={onClose}
@@ -127,7 +133,11 @@ export function InvoiceHandoverDetailDialog({
               <DetailField label="Driver" value={detail.dispatch.driverName ?? "—"} />
               <DetailField
                 label="Dispatch date"
-                value={formatDocumentDate(detail.dispatch.dispatchDate)}
+                value={
+                  detail.dispatch.dispatchDate
+                    ? formatDocumentDate(detail.dispatch.dispatchDate)
+                    : "Not yet dispatched"
+                }
               />
               <DetailField
                 label="PI total"
@@ -149,6 +159,7 @@ export function InvoiceHandoverDetailDialog({
             <section className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-900">Products</h4>
+                {detail.dispatch.id ? (
                 <Button variant="outline" size="sm" asChild>
                   <a
                     href={`/api/dispatches/${detail.dispatch.id}/pdf`}
@@ -159,6 +170,7 @@ export function InvoiceHandoverDetailDialog({
                     Download DC
                   </a>
                 </Button>
+                ) : null}
               </div>
               <Table>
                 <TableHeader>
@@ -167,7 +179,7 @@ export function InvoiceHandoverDetailDialog({
                     <TableHead className="text-right">Qty</TableHead>
                     <TableHead className="text-right">Rate / unit</TableHead>
                     <TableHead className="text-right">Amount</TableHead>
-                    <TableHead>Serial numbers</TableHead>
+                    {early ? null : <TableHead>Serial numbers</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -183,11 +195,13 @@ export function InvoiceHandoverDetailDialog({
                           : formatCurrency(line.rate)}
                       </TableCell>
                       <TableCell className="text-right">{formatCurrency(line.amount)}</TableCell>
+                      {early ? null : (
                       <TableCell className="max-w-xs text-sm text-slate-600">
                         {line.serials.length
                           ? line.serials.map((serial) => serial.serialNumber).join(", ")
                           : "—"}
                       </TableCell>
+                      )}
                     </TableRow>
                   ))}
                 </TableBody>

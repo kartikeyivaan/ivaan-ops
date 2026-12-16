@@ -24,6 +24,10 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  EarlyInvoicePanel,
+  type PiEarlyInvoice,
+} from "@/components/proforma-invoices/early-invoice-panel";
+import {
   canManageExistingPiPayment,
   canRecordPaymentAgainstPi,
   formatPaymentMode,
@@ -203,6 +207,7 @@ function statusVariant(status: string): "default" | "success" | "warning" | "dan
 }
 
 export function ProformaInvoiceDetail({
+  earlyInvoice = null,
   pi,
   warehouses,
   whatsappUrl,
@@ -232,6 +237,7 @@ export function ProformaInvoiceDetail({
   canApproveBooking: boolean;
   canMarkDispatchToday: boolean;
   canApproveDispatchToday: boolean;
+  earlyInvoice?: PiEarlyInvoice;
   canRequestCancel: boolean;
   canApproveCancel: boolean;
   canApproveEdit: boolean;
@@ -1973,6 +1979,15 @@ export function ProformaInvoiceDetail({
                 . Sales manager / admin approval is required.
               </p>
             ) : null}
+
+            <EarlyInvoicePanel
+              piId={pi.id}
+              earlyInvoice={earlyInvoice}
+              canRequest={Boolean(
+                canMarkDispatchToday && dispatchToday?.active && !dispatchToday.pendingApproval,
+              )}
+              defaultVehicleNo={dispatchToday?.draft?.vehicleNo ?? ""}
+            />
 
             {canMarkDispatchToday && !dispatchToday?.pendingApproval ? (
               <>

@@ -33,6 +33,12 @@ import {
   resolveDispatchTodayPlannedQtyMap,
   type DispatchTodayPlannedLineInput,
 } from "@/lib/dispatch-today-planned-qty";
+import {
+  assertEarlyInvoiceQtyUnchanged,
+  assertNoInvoicedEarlyInvoice,
+  hasInvoicedBalance,
+  withdrawPendingEarlyInvoices,
+} from "@/lib/early-invoice-service";
 import { decimalToNumber } from "@/lib/inventory";
 import { isSameGroupProductSwapOnly } from "@/lib/product-group";
 import { createEvent } from "@/lib/inventory-event-service";
@@ -188,6 +194,11 @@ export const piInclude = {
     },
     orderBy: { paymentDate: "desc" as const },
   },
+  earlyInvoiceRequests: {
+    where: { status: "INVOICED" as const },
+    select: { id: true },
+    take: 1,
+  },
   editRequests: {
     where: { status: "PENDING" as const },
     take: 1,
@@ -308,6 +319,7 @@ function serializePi(
     dispatchTodayDate,
     new Date(),
     pi.dispatchTodayMarkedAt,
+    Boolean(pi.earlyInvoiceRequests?.length),
   );
   const credit = serializePiCredit(pi, outstanding);
 
@@ -861,6 +873,13 @@ async function applyProformaInvoiceEditTx(
     totalValue: number;
   },
 ) {
+  // Every route that rewrites PI lines ends here (direct edits and approvals).
+  await assertNoInvoicedEarlyInvoice(tx, input.pi.id);
+  await withdrawPendingEarlyInvoices(tx, {
+    piIds: [input.pi.id],
+    performedById: input.performedById,
+    reason: "PI was edited",
+  });
   const notes = normalizePiNotes(input.notes);
 
   if (input.pi.status === ProformaInvoiceStatus.PARTIALLY_DISPATCHED) {
@@ -1713,6 +1732,7 @@ export async function requestProformaInvoiceEdit(
   ) {
     throw new Error("INVALID_STATUS");
   }
+  await assertNoInvoicedEarlyInvoice(prisma, pi.id);
 
   const proposedLines = await buildProposedPiEditLines(prisma, {
     companyId: input.companyId,
@@ -3175,6 +3195,10 @@ export async function clearExpiredDispatchTodayFlags(
   if (expired.length === 0) return;
 
   const expiredIds = expired.map((row) => row.id);
+  await withdrawPendingEarlyInvoices(prisma, {
+    piIds: expiredIds,
+    reason: "Dispatch today expired before the invoice was recorded",
+  });
   await prisma.proformaInvoiceItem.updateMany({
     where: { piId: { in: expiredIds } },
     data: { dispatchTodayPlannedQty: null },
@@ -3414,7 +3438,16 @@ export async function markDispatchToday(
     throw error;
   }
 
-  if (isDispatchTodayActive(pi.dispatchTodayDate, new Date(), pi.dispatchTodayMarkedAt)) {
+  const heldByEarlyInvoice = await hasInvoicedBalance(prisma, pi.id);
+  if (
+    isDispatchTodayActive(
+      pi.dispatchTodayDate,
+      new Date(),
+      pi.dispatchTodayMarkedAt,
+      heldByEarlyInvoice,
+    )
+  ) {
+    await assertEarlyInvoiceQtyUnchanged(prisma, pi.id, pi.items, plannedByItem);
     return prisma.$transaction(async (tx) => {
       await persistDispatchTodayPlannedQty(tx, pi.id, plannedByItem);
       const updated = await tx.proformaInvoice.update({
@@ -3589,6 +3622,38 @@ export async function markDispatchToday(
       pendingDispatchTodayApproval: false,
       crossCompanyTransfer: null,
     });
+  });
+}
+
+/**
+ * After a DC carrying an early invoice is cancelled, the PI returns to Dispatch
+ * Today without sales asking again.
+ */
+export async function reinstateDispatchTodayForEarlyInvoice(
+  tx: Prisma.TransactionClient,
+  input: {
+    companyId: string;
+    piId: string;
+    performedById: string;
+    vehicleNo: string;
+    plannedByItem: Map<string, number>;
+  },
+) {
+  const pi = await tx.proformaInvoice.findUniqueOrThrow({
+    where: { id: input.piId },
+    select: { piNo: true, items: { select: { id: true } } },
+  });
+  await persistDispatchTodayPlannedQty(
+    tx,
+    input.piId,
+    new Map(pi.items.map((item) => [item.id, input.plannedByItem.get(item.id) ?? 0])),
+  );
+  await activateDispatchToday(tx, {
+    companyId: input.companyId,
+    piId: input.piId,
+    piNo: pi.piNo,
+    markedById: input.performedById,
+    draft: { vehicleNo: input.vehicleNo },
   });
 }
 
@@ -3856,6 +3921,7 @@ export async function recallDispatchToday(
     },
   });
 
+  await assertNoInvoicedEarlyInvoice(prisma, pi.id);
   if (!active && !pending) {
     throw new Error("NOTHING_TO_RECALL");
   }
@@ -3883,6 +3949,11 @@ export async function recallDispatchToday(
   const reason = input.reason?.trim() || "Dispatch today recalled by sales";
 
   return prisma.$transaction(async (tx) => {
+    await withdrawPendingEarlyInvoices(tx, {
+      piIds: [pi.id],
+      performedById: input.recalledById,
+      reason,
+    });
     if (pending) {
       await tx.approvalRequest.update({
         where: { id: pending.id },
@@ -4033,7 +4104,14 @@ export async function unbookProformaInvoice(
   });
   if (activeDispatch) throw new Error("HAS_ACTIVE_DISPATCH");
 
+  await assertNoInvoicedEarlyInvoice(prisma, input.piId);
+
   return prisma.$transaction(async (tx) => {
+    await withdrawPendingEarlyInvoices(tx, {
+      piIds: [input.piId],
+      performedById: input.performedById,
+      reason: "PI was unbooked",
+    });
     await releasePiBookingReservations(tx, {
       companyId: input.companyId,
       piId: pi.id,
@@ -4143,7 +4221,14 @@ export async function closePartialDispatchPi(
   const closedAt = new Date();
   const dispatchTodayWasActive = Boolean(pi.dispatchTodayDate);
 
+  await assertNoInvoicedEarlyInvoice(prisma, input.piId);
+
   return prisma.$transaction(async (tx) => {
+    await withdrawPendingEarlyInvoices(tx, {
+      piIds: [input.piId],
+      performedById: input.performedById,
+      reason: "PI was closed with partial dispatch",
+    });
     await releasePiBookingReservations(tx, {
       companyId: input.companyId,
       piId: pi.id,
@@ -4328,7 +4413,14 @@ export async function requestPiCancel(
   });
   if (existing) throw new Error("CANCEL_ALREADY_REQUESTED");
 
+  await assertNoInvoicedEarlyInvoice(prisma, input.piId);
+
   return prisma.$transaction(async (tx) => {
+    await withdrawPendingEarlyInvoices(tx, {
+      piIds: [input.piId],
+      performedById: input.requestedById,
+      reason: "PI cancel was requested",
+    });
     const updated = await tx.proformaInvoice.update({
       where: { id: pi.id },
       data: { status: ProformaInvoiceStatus.CANCEL_PENDING },
@@ -4406,7 +4498,14 @@ export async function approvePiCancel(
   });
   if (activeDispatch) throw new Error("HAS_ACTIVE_DISPATCH");
 
+  await assertNoInvoicedEarlyInvoice(prisma, input.piId);
+
   return prisma.$transaction(async (tx) => {
+    await withdrawPendingEarlyInvoices(tx, {
+      piIds: [input.piId],
+      performedById: input.approvedById,
+      reason: "PI was cancelled",
+    });
     await releasePiBookingReservations(tx, {
       companyId: input.companyId,
       piId: pi.id,

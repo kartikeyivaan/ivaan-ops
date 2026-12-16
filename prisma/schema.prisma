@@ -158,6 +158,15 @@ enum InvoiceHandoverStatus {
   INVOICE_CANCELLED
 }
 
+enum EarlyInvoiceStatus {
+  REQUESTED
+  INVOICED
+  REJECTED
+  WITHDRAWN
+  CANCELLED
+  COMPLETED
+}
+
 enum DocumentationStatus {
   PENDING
   HOLD
@@ -850,6 +859,7 @@ model Company {
   docGenDocumentSets        DocGenDocumentSet[]
   docGenProfiles            DocGenProfile[]
   docGenGenerations         DocGenGeneration[]
+  earlyInvoiceRequests    EarlyInvoiceRequest[]
 
   @@map("companies")
   monthlyAuditSnapshots InventoryMonthlyAuditSnapshot[]
@@ -1000,6 +1010,8 @@ model User {
   docGenProfilesCreated                  DocGenProfile[]                   @relation("DocGenProfileCreatedBy")
   docGenProfilesUpdated                  DocGenProfile[]                   @relation("DocGenProfileUpdatedBy")
   docGenGenerationsCreated               DocGenGeneration[]                @relation("DocGenGenerationCreatedBy")
+  earlyInvoicesRequested                 EarlyInvoiceRequest[]             @relation("EarlyInvoiceRequestedBy")
+  earlyInvoicesRecorded                  EarlyInvoiceRequest[]             @relation("EarlyInvoiceRecordedBy")
 
   @@map("users")
   monthlyAuditsStarted   InventoryMonthlyAudit[] @relation("MonthlyAuditStartedBy")
@@ -1184,6 +1196,7 @@ model Customer {
   refundBankAccounts     CustomerRefundBankAccount[]
   refunds                CustomerRefund[]
   docGenProfiles         DocGenProfile[]
+  earlyInvoiceRequests   EarlyInvoiceRequest[]
 
   @@index([customerName])
   @@index([city])
@@ -1289,6 +1302,7 @@ model Product {
   projectMaterialLines       ProjectMaterialLine[]
   projectDispatchLines       ProjectDispatchLine[]
   rateChangeLines            ProductRateChangeLine[]
+  earlyInvoiceLines          EarlyInvoiceLine[]
 
   @@index([displayName])
   @@index([categoryId])
@@ -1936,6 +1950,7 @@ model ProformaInvoice {
   crossCompanyPlans        PiCrossCompanyTransferPlan[]
   editRequests             ProformaInvoiceEditRequest[]
   bankPaymentAllocations   BankPaymentAllocation[]
+  earlyInvoiceRequests     EarlyInvoiceRequest[]
 
   @@index([companyId, status])
   @@index([customerId])
@@ -2825,16 +2840,74 @@ model InvoiceHandover {
   recordedAt    DateTime?             @map("recorded_at")
   createdAt     DateTime              @default(now()) @map("created_at")
   updatedAt     DateTime              @updatedAt @map("updated_at")
+  /// Set when this DC was (partly) billed by an early invoice.
+  earlyInvoiceRequestId String? @map("early_invoice_request_id") @db.Uuid
+  /// Kit/unit qty per PI item drawn from the early invoice by this DC.
+  earlyInvoiceQty       Json?   @map("early_invoice_qty")
+  correctionNote        String? @map("correction_note")
 
   dispatch      Dispatch             @relation(fields: [dispatchId], references: [id], onDelete: Cascade)
   company       Company              @relation(fields: [companyId], references: [id])
   customer      Customer             @relation(fields: [customerId], references: [id])
   recordedBy    User?                @relation("InvoiceHandoverRecordedBy", fields: [recordedById], references: [id])
   documentation DocumentationRecord?
+  earlyInvoiceRequest EarlyInvoiceRequest? @relation(fields: [earlyInvoiceRequestId], references: [id], onDelete: SetNull)
 
   @@index([companyId, status])
   @@index([customerId])
+  @@index([earlyInvoiceRequestId])
   @@map("invoice_handovers")
+}
+
+/// Invoice asked for before the goods leave. Becomes part of the normal
+/// InvoiceHandover once the delivery challan is confirmed.
+model EarlyInvoiceRequest {
+  id            String             @id @default(uuid()) @db.Uuid
+  companyId     String             @map("company_id") @db.Uuid
+  piId          String             @map("proforma_invoice_id") @db.Uuid
+  customerId    String             @map("customer_id") @db.Uuid
+  status        EarlyInvoiceStatus @default(REQUESTED)
+  vehicleNo     String             @map("vehicle_no")
+  requestedById String             @map("requested_by") @db.Uuid
+  invoiceNumber String?            @map("invoice_number")
+  invoiceDate   DateTime?          @map("invoice_date") @db.Date
+  recordedById  String?            @map("recorded_by") @db.Uuid
+  recordedAt    DateTime?          @map("recorded_at")
+  closedReason  String?            @map("closed_reason")
+  closedById    String?            @map("closed_by") @db.Uuid
+  closedAt      DateTime?          @map("closed_at")
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  company         Company             @relation(fields: [companyId], references: [id])
+  proformaInvoice ProformaInvoice     @relation(fields: [piId], references: [id], onDelete: Cascade)
+  customer        Customer            @relation(fields: [customerId], references: [id])
+  requestedBy     User                @relation("EarlyInvoiceRequestedBy", fields: [requestedById], references: [id])
+  recordedBy      User?               @relation("EarlyInvoiceRecordedBy", fields: [recordedById], references: [id])
+  lines           EarlyInvoiceLine[]
+  handovers       InvoiceHandover[]
+
+  @@index([companyId, status])
+  @@index([piId])
+  @@map("early_invoice_requests")
+}
+
+model EarlyInvoiceLine {
+  id            String  @id @default(uuid()) @db.Uuid
+  requestId     String  @map("request_id") @db.Uuid
+  /// Not a foreign key: PI items are replaced by PI edits, history must survive.
+  piItemId      String  @map("proforma_invoice_item_id") @db.Uuid
+  productId     String  @map("product_id") @db.Uuid
+  qty           Decimal @db.Decimal(12, 3)
+  dispatchedQty Decimal @default(0) @map("dispatched_qty") @db.Decimal(12, 3)
+  rate          Decimal @db.Decimal(14, 4)
+  gstRate       Decimal @map("gst_rate") @db.Decimal(5, 2)
+
+  request EarlyInvoiceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  product Product             @relation(fields: [productId], references: [id])
+
+  @@index([requestId])
+  @@map("early_invoice_lines")
 }
 
 model DocumentationRecord {

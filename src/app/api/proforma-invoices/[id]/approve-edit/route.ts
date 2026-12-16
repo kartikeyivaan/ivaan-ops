@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { describeEarlyInvoiceError } from "@/lib/early-invoice-errors";
 import { auth } from "@/lib/auth";
 import { canApprovePiEdit } from "@/lib/pi-permissions";
 import { approveProformaInvoiceEdit, describePiEditError } from "@/lib/pi-service";
@@ -41,6 +42,10 @@ export async function POST(request: Request, context: RouteContext) {
     });
     return NextResponse.json(pi);
   } catch (error) {
+    const earlyInvoice = describeEarlyInvoiceError(error);
+    if (earlyInvoice?.code.startsWith("EARLY_INVOICE_")) {
+      return errorResponse(earlyInvoice.code, earlyInvoice.message, earlyInvoice.status);
+    }
     if (error instanceof Error) {
       const editError = describePiEditError(error.message);
       if (editError) {

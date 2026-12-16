@@ -53,7 +53,16 @@ import {
   piUsesDispatchTodayPlannedCap,
   clearDispatchTodayPlannedQtyForPi,
 } from "@/lib/dispatch-today-planned-qty";
-import { clearExpiredDispatchTodayFlags, restoreBookingReservationDates } from "@/lib/pi-service";
+import {
+  clearExpiredDispatchTodayFlags,
+  reinstateDispatchTodayForEarlyInvoice,
+  restoreBookingReservationDates,
+} from "@/lib/pi-service";
+import {
+  applyEarlyInvoiceOnDispatch,
+  hasInvoicedBalance,
+  restoreEarlyInvoiceOnDispatchCancel,
+} from "@/lib/early-invoice-service";
 import { deductNonSerialStock } from "@/lib/transfer-service";
 import {
   loadKitBomMapForDispatches,
@@ -434,6 +443,10 @@ export async function listDispatchableProformaInvoices(
       warehouse: { select: { id: true, name: true } },
       payments: { select: { amount: true } },
       dispatchTodayMarkedBy: { select: { id: true, name: true } },
+      earlyInvoiceRequests: {
+        where: { status: "INVOICED" },
+        select: { invoiceNumber: true },
+      },
       items: {
         include: {
           product: {
@@ -468,6 +481,8 @@ export async function listDispatchableProformaInvoices(
       warehouse: pi.warehouse,
       outstanding,
       dispatchTodayMarkedBy: pi.dispatchTodayMarkedBy,
+      earlyInvoiceNumber:
+        pi.earlyInvoiceRequests?.map((request) => request.invoiceNumber).join(", ") || null,
       crossCompanyTransfer: null as null | {
         fromCompanyCode: string;
         fromCompanyName: string;
@@ -776,8 +791,9 @@ async function validateDispatchLines(
   // SE already gated payment/credit (incl. ₹10 tolerance / approved credit) when marking
   // Dispatch Today — warehouse DC creation must not re-block on outstanding.
   if (!input.skipDispatchTodayCheck) {
+    const held = await hasInvoicedBalance(prisma, pi.id);
     if (
-      !isDispatchTodayActive(pi.dispatchTodayDate, new Date(), pi.dispatchTodayMarkedAt)
+      !isDispatchTodayActive(pi.dispatchTodayDate, new Date(), pi.dispatchTodayMarkedAt, held)
     ) {
       throw new Error("NOT_MARKED_DISPATCH_TODAY");
     }
@@ -1233,7 +1249,7 @@ async function confirmDispatchTx(
 
   const pi = await tx.proformaInvoice.findUniqueOrThrow({
     where: { id: dispatch.proformaInvoiceId },
-    select: { piNo: true },
+    select: { piNo: true, creditStatus: true },
   });
 
   await completeCrossCompanyTransferOnDispatch(tx, {
@@ -1389,6 +1405,7 @@ async function confirmDispatchTx(
     include: dispatchInclude,
   });
 
+  const heldByEarlyInvoice = await hasInvoicedBalance(tx, dispatch.proformaInvoiceId);
   await refreshPiDispatchStatus(tx, dispatch.proformaInvoiceId);
 
   const piDispatchToday = await tx.proformaInvoice.findUniqueOrThrow({
@@ -1405,6 +1422,7 @@ async function confirmDispatchTx(
       piDispatchToday.dispatchTodayDate,
       new Date(),
       piDispatchToday.dispatchTodayMarkedAt,
+      heldByEarlyInvoice,
     )
   ) {
     await restoreBookingReservationDates(tx, {
@@ -1425,16 +1443,30 @@ async function confirmDispatchTx(
     await clearDispatchTodayPlannedQtyForPi(tx, dispatch.proformaInvoiceId);
   }
 
-  await tx.invoiceHandover.upsert({
-    where: { dispatchId: dispatch.id },
-    create: {
-      dispatchId: dispatch.id,
-      companyId: dispatch.companyId,
-      customerId: dispatch.customerId,
-      status: "PENDING_INVOICE",
-    },
-    update: {},
+  const billedEarly = await applyEarlyInvoiceOnDispatch(tx, {
+    companyId: input.companyId,
+    piId: dispatch.proformaInvoiceId,
+    dispatchId: dispatch.id,
+    customerId: dispatch.customerId,
+    dcNo: dispatch.dcNo,
+    vehicleNo: dispatch.vehicleNo,
+    performedById: input.performedById,
+    dispatchedByItem: piItemKitQty,
+    creditStatus: pi.creditStatus,
+    productNames: updated.lines.map((line) => line.product.displayName),
   });
+  if (!billedEarly) {
+    await tx.invoiceHandover.upsert({
+      where: { dispatchId: dispatch.id },
+      create: {
+        dispatchId: dispatch.id,
+        companyId: dispatch.companyId,
+        customerId: dispatch.customerId,
+        status: "PENDING_INVOICE",
+      },
+      update: {},
+    });
+  }
 
   await writeAuditLogTx(tx, {
     tableName: "dispatches",
@@ -1452,10 +1484,9 @@ async function confirmDispatchTx(
       salesUserId: dispatch.proformaInvoice.salesUserId,
       dcNo: dispatch.dcNo,
     }),
-    notifyInvoicePending(tx, {
-      companyId: input.companyId,
-      dcNo: dispatch.dcNo,
-    }),
+    ...(billedEarly
+      ? []
+      : [notifyInvoicePending(tx, { companyId: input.companyId, dcNo: dispatch.dcNo })]),
   ]);
 
   await persistDispatchLineProfitSnapshots(tx, {
@@ -1682,6 +1713,21 @@ export async function approveDispatchCancel(
       where: { id: dispatch.proformaInvoiceId },
       select: { piNo: true },
     });
+
+    const carried = await restoreEarlyInvoiceOnDispatchCancel(tx, {
+      dispatchId: dispatch.id,
+      dcNo: dispatch.dcNo,
+      piId: dispatch.proformaInvoiceId,
+    });
+    if (carried) {
+      await reinstateDispatchTodayForEarlyInvoice(tx, {
+        companyId: input.companyId,
+        piId: dispatch.proformaInvoiceId,
+        performedById: input.approvedById,
+        vehicleNo: carried.vehicleNo,
+        plannedByItem: carried.plannedByItem,
+      });
+    }
 
     await createRevokeTasksForCancelledDispatch(tx, {
       companyId: input.companyId,

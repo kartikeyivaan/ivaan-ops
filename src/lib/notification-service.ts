@@ -674,3 +674,70 @@ export async function notifyProjectMaterialStockReceived(
     })),
   });
 }
+
+async function notifyRole(
+  client: NotificationClient,
+  input: { companyId: string; role: string; title: string; message: string; module: string },
+) {
+  const users = await client.user.findMany({
+    where: {
+      status: "ACTIVE",
+      companies: { some: { companyId: input.companyId } },
+      roles: { some: { role: { name: { in: [input.role, ROLES.SUPER_ADMIN] } } } },
+    },
+    select: { id: true },
+  });
+  if (!users.length) return { count: 0 };
+  return client.notification.createMany({
+    data: users.map(({ id }) => ({
+      userId: id,
+      title: input.title,
+      message: input.message,
+      module: input.module,
+    })),
+  });
+}
+
+export async function notifyEarlyInvoiceAccounts(
+  client: NotificationClient,
+  input: { companyId: string; title: string; message: string },
+) {
+  return notifyRole(client, { ...input, role: ROLES.ACCOUNTS, module: "accounts" });
+}
+
+/** Tells sales the invoice exists and the dispatch team that it is already billed. */
+export async function notifyEarlyInvoiceRecorded(
+  client: NotificationClient,
+  input: { companyId: string; userIds: string[]; piNo: string; invoiceNumber: string },
+) {
+  await client.notification.createMany({
+    data: [...new Set(input.userIds)].map((userId) => ({
+      userId,
+      title: "Early invoice recorded",
+      message: `Invoice ${input.invoiceNumber} recorded for ${input.piNo}.`,
+      module: "accounts",
+    })),
+  });
+  await notifyRole(client, {
+    companyId: input.companyId,
+    role: ROLES.WAREHOUSE,
+    title: "Already invoiced",
+    message: `${input.piNo} is already invoiced (${input.invoiceNumber}); dispatch is still due.`,
+    module: "dispatch",
+  });
+}
+
+export async function notifyEarlyInvoiceRejected(
+  client: NotificationClient,
+  input: { userIds: string[]; piNo: string; reason: string; cancelled?: boolean },
+) {
+  const outcome = input.cancelled ? "cancelled" : "rejected";
+  return client.notification.createMany({
+    data: [...new Set(input.userIds)].map((userId) => ({
+      userId,
+      title: `Early invoice ${outcome}`,
+      message: `Early invoice for ${input.piNo} was ${outcome}: ${input.reason}`,
+      module: "accounts",
+    })),
+  });
+}

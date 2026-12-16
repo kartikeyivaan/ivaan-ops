@@ -3,6 +3,12 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Search } from "lucide-react";
+import { EarlyInvoiceBadge } from "@/components/accounts/early-invoice-badge";
+import {
+  EarlyInvoiceCard,
+  matchesEarlySearch,
+  type EarlyInvoiceRow,
+} from "@/components/accounts/early-invoice-queue-card";
 import { InvoiceHandoverDetailDialog } from "@/components/accounts/invoice-handover-detail-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,6 +32,8 @@ type CompletedRow = {
   dispatch: { dcNo: string; dispatchDate: string; proformaInvoice: { piNo: string } };
   customer: { customerName: string };
   recordedBy: { name: string } | null;
+  remarks?: string | null;
+  earlyInvoiceRequest?: { invoiceNumber: string | null } | null;
 };
 
 function matchesSearch(row: CompletedRow, query: string) {
@@ -40,9 +48,16 @@ function matchesSearch(row: CompletedRow, query: string) {
   return haystack.includes(query);
 }
 
-export function CompletedInvoicesList({ rows }: { rows: CompletedRow[] }) {
+export function CompletedInvoicesList({
+  rows,
+  awaitingDispatch = [],
+}: {
+  rows: CompletedRow[];
+  awaitingDispatch?: EarlyInvoiceRow[];
+}) {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [earlyDetailId, setEarlyDetailId] = useState<string | null>(null);
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -76,6 +91,17 @@ export function CompletedInvoicesList({ rows }: { rows: CompletedRow[] }) {
         />
       </div>
 
+      {awaitingDispatch.length ? (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold text-slate-900">Early invoices awaiting dispatch</h2>
+          {awaitingDispatch
+            .filter((row) => matchesEarlySearch(row, search.trim().toLowerCase()))
+            .map((row) => (
+              <EarlyInvoiceCard key={row.id} row={row} mode="cancel" onViewDetail={setEarlyDetailId} />
+            ))}
+        </section>
+      ) : null}
+
       <Card>
         <CardContent className="pt-6">
           {rows.length ? (
@@ -107,7 +133,15 @@ export function CompletedInvoicesList({ rows }: { rows: CompletedRow[] }) {
                     </TableCell>
                     <TableCell>{row.dispatch.dcNo}</TableCell>
                     <TableCell>{row.dispatch.proformaInvoice.piNo}</TableCell>
-                    <TableCell>{row.invoiceNumber ?? "—"}</TableCell>
+                    <TableCell>
+                      <span className="flex flex-wrap items-center gap-2">
+                        {row.invoiceNumber ?? "—"}
+                        {row.earlyInvoiceRequest ? <EarlyInvoiceBadge /> : null}
+                      </span>
+                      {row.status === "INVOICE_CANCELLED" && row.remarks ? (
+                        <span className="block text-xs text-slate-500">{row.remarks}</span>
+                      ) : null}
+                    </TableCell>
                     <TableCell>
                       {row.invoiceDate ? formatDocumentDate(row.invoiceDate) : "—"}
                     </TableCell>
@@ -129,6 +163,9 @@ export function CompletedInvoicesList({ rows }: { rows: CompletedRow[] }) {
           )}
         </CardContent>
       </Card>
+      {earlyDetailId ? (
+        <InvoiceHandoverDetailDialog handoverId={earlyDetailId} early onClose={() => setEarlyDetailId(null)} />
+      ) : null}
       {detailId ? (
         <InvoiceHandoverDetailDialog handoverId={detailId} onClose={() => setDetailId(null)} />
       ) : null}

@@ -15,6 +15,7 @@ export type DispatchTodayTile = {
     vehicleNo: string | null;
     receiverName: string | null;
   };
+  earlyInvoiceNumber?: string | null;
 };
 
 export function DispatchTodayPanel({
@@ -123,6 +124,11 @@ export function DispatchTodayPanel({
                     {tile.customer.customerName}
                   </p>
                 )}
+                {tile.earlyInvoiceNumber ? (
+                  <p className="mt-2 inline-block rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
+                    Already invoiced · {tile.earlyInvoiceNumber}
+                  </p>
+                ) : null}
                 <dl className="mt-3 space-y-2 text-sm">
                   <div className="flex justify-between gap-3">
                     <dt className="text-slate-500">PI Number</dt>

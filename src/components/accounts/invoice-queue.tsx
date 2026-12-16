@@ -4,6 +4,12 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { FileCheck, Search } from "lucide-react";
+import { EarlyInvoiceBadge } from "@/components/accounts/early-invoice-badge";
+import {
+  EarlyInvoiceCard,
+  matchesEarlySearch,
+  type EarlyInvoiceRow,
+} from "@/components/accounts/early-invoice-queue-card";
 import { InvoiceHandoverDetailDialog } from "@/components/accounts/invoice-handover-detail-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,6 +28,8 @@ type QueueRow = {
     proformaInvoice: { piNo: string };
   };
   customer: { customerName: string };
+  correctionNote?: string | null;
+  earlyInvoiceRequest?: { invoiceNumber: string | null } | null;
 };
 
 function matchesSearch(row: QueueRow, query: string) {
@@ -36,7 +44,13 @@ function matchesSearch(row: QueueRow, query: string) {
   return haystack.includes(query);
 }
 
-export function InvoiceQueue({ rows }: { rows: QueueRow[] }) {
+export function InvoiceQueue({
+  rows,
+  earlyRows = [],
+}: {
+  rows: QueueRow[];
+  earlyRows?: EarlyInvoiceRow[];
+}) {
   const router = useRouter();
   const [editing, setEditing] = useState<string | null>(null);
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -44,6 +58,29 @@ export function InvoiceQueue({ rows }: { rows: QueueRow[] }) {
   const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().slice(0, 10));
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
+  const [earlyDetailId, setEarlyDetailId] = useState<string | null>(null);
+
+  const filteredEarlyRows = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return query ? earlyRows.filter((row) => matchesEarlySearch(row, query)) : earlyRows;
+  }, [earlyRows, search]);
+
+  async function resolveCorrection(handoverId: string, action: "KEEP_OPEN" | "CANCEL") {
+    const question =
+      action === "KEEP_OPEN"
+        ? "Keep the early invoice open for the quantity not yet sent?"
+        : "Cancel the early invoice? This challan goes back to the queue for a new invoice.";
+    if (!window.confirm(question)) return;
+    setError("");
+    const response = await fetch(`/api/accounts/invoice-queue/${handoverId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action }),
+    });
+    const data = await response.json();
+    if (!response.ok) return setError(data.message ?? "Unable to update the early invoice.");
+    router.refresh();
+  }
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -90,6 +127,9 @@ export function InvoiceQueue({ rows }: { rows: QueueRow[] }) {
         />
       </div>
       <div className="grid gap-3">
+        {filteredEarlyRows.map((row) => (
+          <EarlyInvoiceCard key={row.id} row={row} mode="record" onViewDetail={setEarlyDetailId} />
+        ))}
         {filteredRows.map((row) => {
           const canRecordInvoice =
             row.dispatch.status === "DISPATCHED" &&
@@ -109,7 +149,10 @@ export function InvoiceQueue({ rows }: { rows: QueueRow[] }) {
                     {row.customer.customerName}
                   </button>
                 </span>
-                <span className="text-sm font-medium text-emerald-700">{row.status.replaceAll("_", " ")}</span>
+                <span className="flex items-center gap-2">
+                  {row.earlyInvoiceRequest ? <EarlyInvoiceBadge /> : null}
+                  <span className="text-sm font-medium text-emerald-700">{row.status.replaceAll("_", " ")}</span>
+                </span>
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -119,6 +162,24 @@ export function InvoiceQueue({ rows }: { rows: QueueRow[] }) {
                   <span className="font-medium">Dispatch notes: </span>
                   {row.dispatch.notes}
                 </p>
+              ) : null}
+              {row.correctionNote ? (
+                <p className="mt-2 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+                  {row.correctionNote}
+                </p>
+              ) : null}
+              {canRecordInvoice && row.status === "CORRECTION_REQUIRED" && row.earlyInvoiceRequest ? (
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-slate-600">
+                    Invoice {row.invoiceNumber}: record a revised number below, or
+                  </span>
+                  <Button variant="outline" size="sm" onClick={() => void resolveCorrection(row.id, "KEEP_OPEN")}>
+                    Keep balance open
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => void resolveCorrection(row.id, "CANCEL")}>
+                    Cancel early invoice
+                  </Button>
+                </div>
               ) : null}
               {canRecordInvoice ? (
                 editing === row.id ? (
@@ -158,13 +219,16 @@ export function InvoiceQueue({ rows }: { rows: QueueRow[] }) {
           </Card>
         );
         })}
-        {!rows.length ? (
+        {!rows.length && !earlyRows.length ? (
           <p className="rounded-lg border border-dashed p-8 text-center text-slate-500">No pending invoice handovers.</p>
-        ) : !filteredRows.length ? (
+        ) : !filteredRows.length && !filteredEarlyRows.length ? (
           <p className="rounded-lg border border-dashed p-8 text-center text-slate-500">No matches for your search.</p>
         ) : null}
       </div>
       {error ? <p className="text-sm text-red-600">{error}</p> : null}
+      {earlyDetailId ? (
+        <InvoiceHandoverDetailDialog handoverId={earlyDetailId} early onClose={() => setEarlyDetailId(null)} />
+      ) : null}
       {detailId ? (
         <InvoiceHandoverDetailDialog handoverId={detailId} onClose={() => setDetailId(null)} />
       ) : null}

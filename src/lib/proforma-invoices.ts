@@ -375,7 +375,10 @@ export function isDispatchTodayActive(
   dispatchTodayDate: string | Date | null | undefined,
   now: string | Date = new Date(),
   markedAt?: string | Date | null,
+  /** An invoiced early invoice keeps the mark alive past the 48-hour window. */
+  heldByEarlyInvoice = false,
 ): boolean {
+  if (heldByEarlyInvoice && dispatchTodayDate) return true;
   if (!dispatchTodayDate && (markedAt == null || markedAt === "")) return false;
   const created =
     markedAt != null && markedAt !== ""
@@ -399,6 +402,7 @@ export function dispatchTodayActiveWhere(now = new Date()) {
     OR: [
       { dispatchTodayMarkedAt: { gte: cutoff } },
       { AND: [{ dispatchTodayMarkedAt: null }, { dispatchTodayDate: today }] },
+      { earlyInvoiceRequests: { some: { status: "INVOICED" as const } } },
     ],
   };
 }
@@ -409,6 +413,7 @@ export function dispatchTodayExpiredWhere(now = new Date()) {
   const today = toDateOnly(now);
   return {
     dispatchTodayDate: { not: null },
+    earlyInvoiceRequests: { none: { status: "INVOICED" as const } },
     OR: [
       { dispatchTodayMarkedAt: { lt: cutoff } },
       { AND: [{ dispatchTodayMarkedAt: null }, { dispatchTodayDate: { lt: today } }] },

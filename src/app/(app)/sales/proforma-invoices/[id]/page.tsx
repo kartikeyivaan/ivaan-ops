@@ -23,6 +23,7 @@ import { prisma } from "@/lib/prisma";
 import { resolveDashboardCompanyIds } from "@/lib/company-scope";
 import { isSuperAdmin } from "@/lib/rbac";
 import { ProformaInvoiceDetail } from "@/components/proforma-invoices/proforma-invoice-detail";
+import { getPiEarlyInvoice } from "@/lib/early-invoice-service";
 
 type PageProps = {
   params: Promise<{ id: string }>;
@@ -49,7 +50,7 @@ export default async function ProformaInvoiceDetailPage({ params }: PageProps) {
   }
   const companyId = scoped.companyId;
 
-  const [pi, warehouses, company, dispatchedChallans] = await Promise.all([
+  const [pi, warehouses, company, dispatchedChallans, earlyInvoice] = await Promise.all([
     getProformaInvoiceById(prisma, companyId, id),
     prisma.warehouse.findMany({
       where: {
@@ -66,6 +67,7 @@ export default async function ProformaInvoiceDetailPage({ params }: PageProps) {
       select: { name: true },
     }),
     listPiDispatchedChallans(prisma, companyId, id),
+    getPiEarlyInvoice(prisma, companyId, id),
   ]);
 
   if (!pi || !company) {
@@ -98,6 +100,7 @@ export default async function ProformaInvoiceDetailPage({ params }: PageProps) {
       pi={JSON.parse(JSON.stringify(pi))}
       warehouses={warehouses}
       whatsappUrl={whatsappUrl}
+      earlyInvoice={earlyInvoice}
       dispatchedChallans={dispatchedChallanDetails}
       canManage={canManageProformaInvoices(session.user.roles)}
       canReopenPartial={isSuperAdmin(session.user.roles)}

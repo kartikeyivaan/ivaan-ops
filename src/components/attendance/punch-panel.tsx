@@ -157,12 +157,10 @@ export function PunchPanel() {
     try {
       c = await getPosition();
     } catch (e) {
-      // With the exception, carry on and let the server check the office network.
-      if (!me.employee?.allowEitherCheck) {
-        setOutcome({ ok: false, message: geoMessage(e), failedCheck: "GPS" });
-        setStage("idle");
-        return;
-      }
+      // GPS is required for every punch.
+      setOutcome({ ok: false, message: geoMessage(e), failedCheck: "GPS" });
+      setStage("idle");
+      return;
     }
     if (me.qrRequired) {
       setCoords(c);
@@ -238,7 +236,7 @@ export function PunchPanel() {
             )}
           </Card>
 
-          {locationBlocked && !me.employee?.allowEitherCheck && (
+          {locationBlocked && (
             <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
               Location access is blocked, so you cannot punch. Tap the lock or settings icon next to the address bar, set
               Location to Allow, then reload this page.

@@ -184,7 +184,7 @@ export function SettingsTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
             </Button>
           ) : null}
           <div>
-            <label className={fieldLabel}>Allowed public IPs / CIDR ranges (one per line)</label>
+            <label className={fieldLabel}>Office public IPs / CIDR ranges (one per line, optional)</label>
             <textarea
               disabled={ro}
               rows={4}
@@ -194,8 +194,10 @@ export function SettingsTab({ isSuperAdmin }: { isSuperAdmin: boolean }) {
               placeholder="203.0.113.10&#10;198.51.100.0/24"
             />
             <p className="mt-1 text-xs text-slate-500">
+              Punches are checked by GPS only. The IP is recorded on every punch for audit and does not block punching.
+              These entries are used only to let a device on the office network show the QR code.{" "}
               {detectedIp
-                ? `The server sees your IP as ${detectedIp}. Open this page on the office network and check it matches an entry above.`
+                ? `The server sees your IP as ${detectedIp}.`
                 : "The server could not read your IP. Check ATTENDANCE_TRUSTED_IP_HEADER."}{" "}
               If it shows your CDN or proxy address instead, set ATTENDANCE_TRUSTED_PROXY_HOPS to the number of trusted proxies in front of the app.
             </p>

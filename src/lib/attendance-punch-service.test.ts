@@ -98,28 +98,28 @@ describe("recordPunch (mocked prisma)", () => {
     expect(r).toMatchObject({ ok: true, punch: { type: "IN", qrVerified: false, date: "2026-12-09" } });
   });
 
-  it("rejects wrong IP and logs an attempt", async () => {
+  it("accepts any IP when GPS passes and records the IP on the punch", async () => {
     const r = await recordPunch(db, { ...good, ip: "8.8.8.8" });
-    expect(r).toMatchObject({ ok: false, failedCheck: "IP", message: "Not on office network" });
-    expect(state.attempts).toHaveLength(1);
+    expect(r).toMatchObject({ ok: true });
+    expect(vi.mocked(db.attendancePunch.create).mock.calls[0][0]).toMatchObject({ data: { ip: "8.8.8.8" } });
   });
 
-  it("rejects GPS outside radius", async () => {
+  it("works with no allowed IPs configured", async () => {
+    vi.mocked(db.attendanceLocation.findFirst).mockResolvedValue({ ...location, allowedIps: [] } as never);
+    expect(await recordPunch(db, good)).toMatchObject({ ok: true });
+  });
+
+  it("rejects GPS outside radius and logs the IP on the attempt", async () => {
     const r = await recordPunch(db, { ...good, lat: 28.7 });
     expect(r).toMatchObject({ ok: false, failedCheck: "GPS", message: "Outside office area" });
+    expect(state.attempts).toHaveLength(1);
+    expect(state.attempts[0]).toMatchObject({ ip: "203.0.113.9" });
   });
 
-  it("accepts either network or GPS for an excepted employee, but not neither", async () => {
+  it("requires GPS even for an employee who had the old Wi-Fi-or-GPS exception", async () => {
     vi.mocked(db.attendanceEmployee.findUnique).mockResolvedValue({ ...employee, allowEitherCheck: true } as never);
     const noGps = { ...good, lat: null, lng: null, accuracyM: null };
-    expect(await recordPunch(db, noGps)).toMatchObject({ ok: true });
-    state.punches = [];
-    expect(await recordPunch(db, { ...good, ip: "8.8.8.8" })).toMatchObject({ ok: true });
-    state.punches = [];
-    expect(await recordPunch(db, { ...noGps, ip: "8.8.8.8" })).toMatchObject({
-      ok: false,
-      message: "Not on office network, and Location unavailable",
-    });
+    expect(await recordPunch(db, noGps)).toMatchObject({ ok: false, failedCheck: "GPS" });
   });
 
   it("requires a valid QR when qrRequired", async () => {

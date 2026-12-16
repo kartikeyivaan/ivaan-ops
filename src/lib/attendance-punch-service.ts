@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import { checkGps, matchesAllowedIp } from "@/lib/attendance-geo";
+import { checkGps } from "@/lib/attendance-geo";
 import { QR_REPLAY_LOOKBACK_MS, getQrSecret, verifyQrToken } from "@/lib/attendance-qr";
 
 export const MIN_PUNCH_GAP_MS = 60_000;
@@ -199,7 +199,7 @@ export async function recordPunch(db: Db, input: PunchInput): Promise<PunchResul
   }
 
   const location = await getActiveLocation(db, employee.locationId);
-  if (!location || location.allowedIps.length === 0) {
+  if (!location) {
     return reject(409, "NOT_CONFIGURED", null, "Attendance is not set up yet. Contact your administrator");
   }
 
@@ -215,15 +215,8 @@ export async function recordPunch(db: Db, input: PunchInput): Promise<PunchResul
     return reject(409, decision.code, "RULE", decision.message);
   }
 
-  // Checks 1 and 2: IP and GPS. Both must pass, or either one for an excepted employee.
-  const either = employee.allowEitherCheck === true;
-  const onNetwork = matchesAllowedIp(input.ip, location.allowedIps);
-  if (!onNetwork && !either) {
-    await logAttempt("IP", "Not on office network", location.id, null);
-    return reject(403, "IP_NOT_ALLOWED", "IP", "Not on office network");
-  }
-
-  // GPS distance is computed server-side and stored even when the network alone passes.
+  // Check 1: GPS is the only location gate. The office's public IP is dynamic, so the
+  // client IP is recorded on every punch and attempt for audit but never blocks a punch.
   const gps = checkGps({
     lat: input.lat,
     lng: input.lng,
@@ -235,13 +228,12 @@ export async function recordPunch(db: Db, input: PunchInput): Promise<PunchResul
       maxAccuracyM: location.maxAccuracyM,
     },
   });
-  if (!gps.ok && !(either && onNetwork)) {
-    const reason = either ? `Not on office network, and ${gps.reason}` : gps.reason;
-    await logAttempt("GPS", reason, location.id, gps.distanceM);
-    return reject(403, "GPS_FAILED", "GPS", reason);
+  if (!gps.ok) {
+    await logAttempt("GPS", gps.reason, location.id, gps.distanceM);
+    return reject(403, "GPS_FAILED", "GPS", gps.reason);
   }
 
-  // Check 3: QR, only when required. When off, no token is read or checked.
+  // Check 2: QR, only when required. When off, no token is read or checked.
   let qrVerified = false;
   if (settings.qrRequired) {
     if (!getQrSecret()) {

@@ -27,6 +27,11 @@ import { canApproveProjectProposals } from "@/lib/project-proposal-permissions";
 import { canEditProjectMaterial } from "@/lib/project-permissions";
 import { canApproveProductRateChange } from "@/lib/product-rate-change-permissions";
 import { canApproveQuotationPricing } from "@/lib/quotation-permissions";
+import { canApproveCustomerDeletion } from "@/lib/customer-permissions";
+import {
+  listDecidedCustomerDeletions,
+  listPendingCustomerDeletions,
+} from "@/lib/customer-deletion-service";
 import {
   canApproveRefund,
   refundApprovalQueueStatuses,
@@ -60,6 +65,7 @@ export type ApprovalType =
   | "INCOMING_LOT_EDIT"
   | "PRODUCT_RATE_CHANGE"
   | "CUSTOMER_REFUND"
+  | "CUSTOMER_DELETE"
   | "ATTENDANCE_CORRECTION"
   | "ATTENDANCE_LEAVE";
 
@@ -110,6 +116,7 @@ const TYPE_LABELS: Record<ApprovalType, string> = {
   INCOMING_LOT_EDIT: "Incoming lot edit",
   PRODUCT_RATE_CHANGE: "Product rate change",
   CUSTOMER_REFUND: "Customer refund",
+  CUSTOMER_DELETE: "Customer delete",
   ATTENDANCE_CORRECTION: "Attendance correction",
   ATTENDANCE_LEAVE: "Leave request",
 };
@@ -583,13 +590,20 @@ export async function countPendingApprovalsForUser(
   userId?: string,
 ): Promise<number> {
   const ids = resolveCompanyIds(companyIds);
-  const [companyBuckets, rateChangeBucket] = await Promise.all([
+  const [companyBuckets, rateChangeBucket, customerDeleteCount] = await Promise.all([
     Promise.all(ids.map((companyId) => listPendingApprovalCounts(prisma, companyId, userRoles))),
     canApproveProductRateChange(userRoles) && userId
       ? countPendingProductRateChangeApprovals(prisma, userId)
       : Promise.resolve(emptyCount("PRODUCT_RATE_CHANGE")),
+    // Customers are global, so deletion requests are counted once, not per company.
+    canApproveCustomerDeletion(userRoles)
+      ? prisma.customerDeletionRequest.count({ where: { status: "PENDING" } })
+      : Promise.resolve(0),
   ]);
-  return [...companyBuckets.flat(), rateChangeBucket].reduce((sum, row) => sum + row.count, 0);
+  return (
+    [...companyBuckets.flat(), rateChangeBucket].reduce((sum, row) => sum + row.count, 0) +
+    customerDeleteCount
+  );
 }
 
 async function listPendingApprovalsForCompany(
@@ -670,6 +684,9 @@ export async function listPendingApprovals(
   if (canApproveProductRateChange(userRoles) && userId) {
     items = [...items, ...(await listPendingProductRateChangeApprovals(prisma, userId))];
   }
+  if (canApproveCustomerDeletion(userRoles)) {
+    items = [...items, ...(await listPendingCustomerDeleteApprovals(prisma))];
+  }
   return items.sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
 }
 
@@ -739,6 +756,9 @@ export async function listApprovalHistory(
   let items = groups.flat();
   if (canApproveProductRateChange(userRoles)) {
     items = [...items, ...(await listProductRateChangeApprovalHistory(prisma))];
+  }
+  if (canApproveCustomerDeletion(userRoles)) {
+    items = [...items, ...(await listCustomerDeleteApprovalHistory(prisma))];
   }
   return items
     .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt))
@@ -2047,6 +2067,49 @@ async function listProductRateChangeApprovalHistory(
       requestedAt: toIso(batch.submittedAt ?? batch.createdAt),
       decidedAt: toIso(decidedAt),
       href: `/masters/products/rate-changes/${batch.id}`,
+    };
+  });
+}
+
+async function listPendingCustomerDeleteApprovals(
+  prisma: PrismaClient,
+): Promise<PendingApprovalItem[]> {
+  const requests = await listPendingCustomerDeletions(prisma);
+  return requests.map((request) => ({
+    id: `CUSTOMER_DELETE:${request.id}`,
+    type: "CUSTOMER_DELETE" as const,
+    moduleId: request.id,
+    documentNo: request.customer.customerCode,
+    subjectName: request.customer.customerName,
+    reason: request.reason,
+    requestedByName: request.requestedBy.name,
+    requestedAt: toIso(request.createdAt),
+    href: `/sales/customers/${request.customerId}`,
+    canReject: true,
+  }));
+}
+
+async function listCustomerDeleteApprovalHistory(
+  prisma: PrismaClient,
+): Promise<ApprovalHistoryItem[]> {
+  const requests = await listDecidedCustomerDeletions(prisma);
+  return requests.map((request) => {
+    const approved = request.status === "APPROVED";
+    return {
+      id: `CUSTOMER_DELETE:${request.id}:${request.status}`,
+      type: "CUSTOMER_DELETE" as const,
+      moduleId: request.id,
+      documentNo: request.customer.customerCode,
+      subjectName: request.customer.customerName,
+      reason: approved
+        ? request.reason
+        : `Rejected: ${request.rejectionReason ?? "No reason given"}`,
+      decision: approved ? ("APPROVED" as const) : ("REJECTED" as const),
+      requestedByName: request.requestedBy.name,
+      decidedByName: request.decidedBy?.name ?? null,
+      requestedAt: toIso(request.createdAt),
+      decidedAt: toIso(request.decidedAt ?? request.updatedAt),
+      href: `/sales/customers/${request.customerId}`,
     };
   });
 }

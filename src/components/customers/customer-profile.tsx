@@ -7,6 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CustomerForm } from "@/components/customers/customer-form";
 import { IncentiveCreditField } from "@/components/customers/incentive-credit-field";
+import {
+  CustomerDeletionBanner,
+  RequestCustomerDeletionButton,
+  type CustomerDeletionView,
+} from "@/components/customers/customer-deletion-panel";
 import { formatCustomerType } from "@/lib/customers";
 import { formatPaymentMode, formatProformaStatus, formatReceivedInAccount } from "@/lib/proforma-invoices";
 import { formatDispatchStatus } from "@/lib/dispatches";
@@ -63,8 +68,12 @@ export function CustomerProfile({
   customerDispatches,
   canEdit,
   canEditIncentiveCredit,
-  canManageQuotations,
-  canManageProformaInvoices,
+  canManageQuotations: canManageQuotationsRole,
+  canManageProformaInvoices: canManageProformaInvoicesRole,
+  deletion,
+  canRequestDeletion,
+  isSuperAdmin,
+  currentUserId,
 }: {
   customer: CustomerListItem;
   salesExecutives: SalesExecutive[];
@@ -76,7 +85,17 @@ export function CustomerProfile({
   canEditIncentiveCredit: boolean;
   canManageQuotations: boolean;
   canManageProformaInvoices: boolean;
+  deletion: CustomerDeletionView | null;
+  canRequestDeletion: boolean;
+  isSuperAdmin: boolean;
+  currentUserId: string;
 }) {
+  const isActive = customer.status === "ACTIVE";
+  // An inactive (deleted) customer cannot get new quotations or PIs.
+  const canManageQuotations = canManageQuotationsRole && isActive;
+  const canManageProformaInvoices = canManageProformaInvoicesRole && isActive;
+  const showDeleteButton = canRequestDeletion && isActive && deletion?.status !== "PENDING";
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -95,8 +114,22 @@ export function CustomerProfile({
               <Link href={`/sales/customers/${customer.id}/edit`}>Edit Customer</Link>
             </Button>
           ) : null}
+          {showDeleteButton ? (
+            <RequestCustomerDeletionButton
+              customerId={customer.id}
+              customerName={customer.customerName}
+              isSuperAdmin={isSuperAdmin}
+            />
+          ) : null}
         </div>
       </div>
+
+      <CustomerDeletionBanner
+        customerStatus={customer.status}
+        deletion={deletion}
+        currentUserId={currentUserId}
+        isSuperAdmin={isSuperAdmin}
+      />
 
       <div className="grid gap-4 sm:grid-cols-4">
         <Card>
@@ -377,6 +410,7 @@ export function CustomerProfile({
               salesExecutives={salesExecutives}
               cancelHref={`/sales/customers/${customer.id}`}
               successRedirect="/sales/customers?updated=1"
+              canChangeStatus={isSuperAdmin}
               initialValues={{
                 customerName: customer.customerName,
                 contactPersonName: customer.contactPersonName ?? "",

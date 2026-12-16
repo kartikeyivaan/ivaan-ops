@@ -231,6 +231,8 @@ export async function createCustomer(
 
   const duplicate = await assertUniqueGst(prisma, gstNumber);
   if (duplicate) {
+    // A deleted customer still owns its GST; a Super Admin can reactivate it instead.
+    if (duplicate.status === CustomerStatus.INACTIVE) throw new Error("DUPLICATE_GST_INACTIVE");
     throw new Error("DUPLICATE_GST");
   }
 

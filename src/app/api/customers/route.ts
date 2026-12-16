@@ -61,7 +61,11 @@ export async function GET(request: Request) {
     city: parsed.data.city,
     customerType: parsed.data.customerType as CustomerType | undefined,
     assignedSalesUserId: parsed.data.assignedSalesUserId,
-    status: parsed.data.status as CustomerStatus | undefined,
+    // Deleted (inactive) customers stay hidden unless the caller asks for them.
+    status:
+      parsed.data.status === "ALL"
+        ? undefined
+        : ((parsed.data.status ?? "ACTIVE") as CustomerStatus),
     outstandingOnly: parsed.data.outstandingOnly,
     page: parsed.data.page,
     pageSize: parsed.data.pageSize,
@@ -126,6 +130,13 @@ export async function POST(request: Request) {
     return NextResponse.json(customer, { status: 201 });
   } catch (error) {
     if (error instanceof Error) {
+      if (error.message === "DUPLICATE_GST_INACTIVE") {
+        return errorResponse(
+          "DUPLICATE_GST_INACTIVE",
+          "A deleted (inactive) customer already has this GST. Ask a Super Admin to reactivate it.",
+          409,
+        );
+      }
       if (error.message === "DUPLICATE_GST") {
         return errorResponse(
           "DUPLICATE_GST",

@@ -55,6 +55,13 @@ export async function POST(request: Request, context: RouteContext) {
       if (error.message === "INVALID_QUOTATION_STATUS") {
         return errorResponse("INVALID_STATUS", "Only sent quotations can be converted.", 400);
       }
+      if (error.message === "CUSTOMER_INACTIVE") {
+        return errorResponse(
+          "CUSTOMER_INACTIVE",
+          "This customer has been deleted (inactive) and cannot be used.",
+          409,
+        );
+      }
       if (error.message === "ALREADY_CONVERTED") {
         return errorResponse("ALREADY_CONVERTED", "Quotation already converted to PI.", 400);
       }

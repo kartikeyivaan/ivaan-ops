@@ -120,7 +120,8 @@ export const customerSearchSchema = z.object({
   city: z.string().optional(),
   customerType: z.enum(["DEALER", "PROJECT"]).optional(),
   assignedSalesUserId: z.string().uuid().optional(),
-  status: z.enum(["ACTIVE", "INACTIVE"]).optional(),
+  /** Defaults to ACTIVE: deleted (inactive) customers only show when asked for. */
+  status: z.enum(["ACTIVE", "INACTIVE", "ALL"]).optional(),
   outstandingOnly: z
     .union([z.boolean(), z.enum(["true", "false", "1", "0"])])
     .optional()

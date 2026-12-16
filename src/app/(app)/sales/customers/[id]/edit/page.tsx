@@ -4,7 +4,7 @@ import { auth } from "@/lib/auth";
 import { canEditCustomers, canViewCustomers } from "@/lib/customer-permissions";
 import { getCustomerById } from "@/lib/customer-service";
 import { prisma } from "@/lib/prisma";
-import { ROLES } from "@/lib/rbac";
+import { ROLES, isSuperAdmin } from "@/lib/rbac";
 import { requireActiveCompany } from "@/lib/session";
 import { formatDate } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -99,6 +99,7 @@ export default async function EditCustomerPage({ params }: PageProps) {
         showCardTitle={false}
         cancelHref="/sales/customers"
         successRedirect="/sales/customers?updated=1"
+        canChangeStatus={isSuperAdmin(session.user.roles)}
         initialValues={{
           customerName: customer.customerName,
           contactPersonName: customer.contactPersonName ?? "",

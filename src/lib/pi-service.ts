@@ -1652,6 +1652,7 @@ export async function createProformaInvoice(
     where: { id: input.customerId },
   });
   if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
+  if (customer.status === "INACTIVE") throw new Error("CUSTOMER_INACTIVE");
 
   const company = await prisma.company.findUniqueOrThrow({
     where: { id: input.companyId },
@@ -2127,6 +2128,11 @@ export async function createProformaFromQuotation(
 
   if (!quotation) throw new Error("NOT_FOUND");
   if (quotation.status !== QuotationStatus.SENT) throw new Error("INVALID_QUOTATION_STATUS");
+  const quotationCustomer = await prisma.customer.findUnique({
+    where: { id: quotation.customerId },
+    select: { status: true },
+  });
+  if (quotationCustomer?.status === "INACTIVE") throw new Error("CUSTOMER_INACTIVE");
 
   const existingPi = await prisma.proformaInvoice.findUnique({
     where: { quotationId: quotation.id },

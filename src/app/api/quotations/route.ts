@@ -142,6 +142,13 @@ export async function POST(request: Request) {
       );
     }
     if (error instanceof Error) {
+      if (error.message === "CUSTOMER_INACTIVE") {
+        return errorResponse(
+          "CUSTOMER_INACTIVE",
+          "This customer has been deleted (inactive) and cannot be used.",
+          409,
+        );
+      }
       if (error.message === "CUSTOMER_NOT_FOUND") {
         return errorResponse("NOT_FOUND", "Customer not found.", 404);
       }

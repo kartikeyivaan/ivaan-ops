@@ -741,3 +741,51 @@ export async function notifyEarlyInvoiceRejected(
     })),
   });
 }
+
+/** Customers are shared by every company, so every active Super Admin is told. */
+export async function notifyCustomerDeletionApprovalNeeded(
+  client: NotificationClient,
+  input: { customerId: string; customerName: string },
+) {
+  const users = await client.user.findMany({
+    where: {
+      status: "ACTIVE",
+      roles: { some: { role: { name: ROLES.SUPER_ADMIN } } },
+    },
+    select: { id: true },
+  });
+  if (!users.length) return { count: 0 };
+  return client.notification.createMany({
+    data: users.map(({ id }) => ({
+      userId: id,
+      title: "Customer deletion approval needed",
+      message: `${input.customerName} has a deletion request pending approval.`,
+      module: "customers",
+      href: "/approvals",
+    })),
+  });
+}
+
+export async function notifyCustomerDeletionDecided(
+  client: NotificationClient,
+  input: {
+    userId: string;
+    customerId: string;
+    customerName: string;
+    approved: boolean;
+    reason?: string;
+  },
+) {
+  return createNotification(
+    {
+      userId: input.userId,
+      title: input.approved ? "Customer deleted" : "Customer deletion rejected",
+      message: input.approved
+        ? `${input.customerName} is now inactive and hidden from quotations and PIs.`
+        : `Deletion of ${input.customerName} was rejected${input.reason ? `: ${input.reason}` : "."}`,
+      module: "customers",
+      href: `/sales/customers/${input.customerId}`,
+    },
+    client,
+  );
+}

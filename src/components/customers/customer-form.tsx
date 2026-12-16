@@ -29,6 +29,8 @@ type CustomerFormProps = {
   cancelHref?: string;
   successRedirect?: string;
   showCardTitle?: boolean;
+  /** Only Super Admins may switch status; others go through a deletion request. */
+  canChangeStatus?: boolean;
   initialValues?: {
     customerName: string;
     contactPersonName: string;
@@ -61,6 +63,7 @@ export function CustomerForm({
   cancelHref = "/sales/customers",
   successRedirect,
   showCardTitle = true,
+  canChangeStatus = false,
   initialValues,
 }: CustomerFormProps) {
   const router = useRouter();
@@ -287,7 +290,7 @@ export function CustomerForm({
               </select>
             )}
           </div>
-          {mode === "edit" ? (
+          {mode === "edit" && canChangeStatus ? (
             <div className="space-y-2">
               <Label htmlFor="status">Status</Label>
               <select

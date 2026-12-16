@@ -1,6 +1,12 @@
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
-import { canEditCustomers, canEditIncentiveCredit, canViewCustomers } from "@/lib/customer-permissions";
+import {
+  canEditCustomers,
+  canEditIncentiveCredit,
+  canRequestCustomerDeletion,
+  canViewCustomers,
+} from "@/lib/customer-permissions";
+import { getLatestCustomerDeletion } from "@/lib/customer-deletion-service";
 import { canManageProformaInvoices } from "@/lib/pi-permissions";
 import { canManageQuotations } from "@/lib/quotation-permissions";
 import { getCustomerById } from "@/lib/customer-service";
@@ -8,7 +14,7 @@ import { listDispatches } from "@/lib/dispatch-service";
 import { listProformaInvoices } from "@/lib/pi-service";
 import { listQuotations } from "@/lib/quotation-service";
 import { prisma } from "@/lib/prisma";
-import { ROLES } from "@/lib/rbac";
+import { ROLES, isSuperAdmin } from "@/lib/rbac";
 import { requireActiveCompany } from "@/lib/session";
 import { CustomerProfile } from "@/components/customers/customer-profile";
 
@@ -53,6 +59,7 @@ export default async function CustomerDetailPage({ params }: PageProps) {
   if (!customer) {
     notFound();
   }
+  const latestDeletion = await getLatestCustomerDeletion(prisma, id);
 
   return (
     <CustomerProfile
@@ -78,6 +85,24 @@ export default async function CustomerDetailPage({ params }: PageProps) {
       canEditIncentiveCredit={canEditIncentiveCredit(session.user.roles)}
       canManageQuotations={canManageQuotations(session.user.roles)}
       canManageProformaInvoices={canManageProformaInvoices(session.user.roles)}
+      deletion={
+        latestDeletion
+          ? {
+              id: latestDeletion.id,
+              status: latestDeletion.status,
+              reason: latestDeletion.reason,
+              rejectionReason: latestDeletion.rejectionReason,
+              requestedById: latestDeletion.requestedBy.id,
+              requestedByName: latestDeletion.requestedBy.name,
+              decidedByName: latestDeletion.decidedBy?.name ?? null,
+              createdAt: latestDeletion.createdAt.toISOString(),
+              decidedAt: latestDeletion.decidedAt?.toISOString() ?? null,
+            }
+          : null
+      }
+      canRequestDeletion={canRequestCustomerDeletion(session.user.roles)}
+      isSuperAdmin={isSuperAdmin(session.user.roles)}
+      currentUserId={session.user.id}
     />
   );
 }

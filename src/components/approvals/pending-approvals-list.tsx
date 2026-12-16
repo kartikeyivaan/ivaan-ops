@@ -68,6 +68,8 @@ function approveEndpoint(item: PendingApprovalItem): { url: string; body?: objec
       };
     case "CUSTOMER_REFUND":
       return { url: `/api/customer-refunds/${item.moduleId}/approve`, body: {} };
+    case "CUSTOMER_DELETE":
+      return { url: `/api/customer-deletion-requests/${item.moduleId}/approve`, body: {} };
     case "PROJECT_PROPOSAL":
       return { url: `/api/project-proposals/${item.moduleId}/approve`, body: {} };
     case "PROJECT_MATERIAL":
@@ -137,6 +139,11 @@ function rejectEndpoint(
       return {
         url: `/api/customer-refunds/${item.moduleId}/reject`,
         body: { rejectionReason: reason },
+      };
+    case "CUSTOMER_DELETE":
+      return {
+        url: `/api/customer-deletion-requests/${item.moduleId}/reject`,
+        body: { reason },
       };
     case "PROJECT_PROPOSAL":
       return { url: `/api/project-proposals/${item.moduleId}/reject`, body: { reason } };
@@ -348,6 +355,12 @@ export function PendingApprovalsList({
             <p className="text-sm text-slate-600">
               {approveTarget.subjectName} · {approveTarget.reason}
             </p>
+            {approveTarget.type === "CUSTOMER_DELETE" ? (
+              <p className="mt-2 text-sm text-amber-700">
+                The customer becomes inactive and disappears from quotations, PIs and other
+                pickers. Existing documents are kept.
+              </p>
+            ) : null}
           </ModalBody>
           <ModalFooter>
             <Button variant="outline" onClick={() => setApproveTarget(null)}>

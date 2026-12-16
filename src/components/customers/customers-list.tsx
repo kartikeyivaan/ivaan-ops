@@ -35,6 +35,7 @@ export function CustomersList({
   canEdit,
   canReassign,
   initialOutstandingOnly = false,
+  initialStatus = "ACTIVE",
 }: {
   initialCustomers: CustomerListItem[];
   initialTotal?: number;
@@ -44,6 +45,7 @@ export function CustomersList({
   canEdit: boolean;
   canReassign: boolean;
   initialOutstandingOnly?: boolean;
+  initialStatus?: "ACTIVE" | "INACTIVE" | "ALL";
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -56,6 +58,7 @@ export function CustomersList({
   const [customerType, setCustomerType] = useState("");
   const [assignedSalesUserId, setAssignedSalesUserId] = useState("");
   const [outstandingOnly, setOutstandingOnly] = useState(initialOutstandingOnly);
+  const [status, setStatus] = useState(initialStatus);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showImport, setShowImport] = useState(false);
   const [showReassign, setShowReassign] = useState(false);
@@ -82,6 +85,7 @@ export function CustomersList({
     if (customerType) params.set("customerType", customerType);
     if (assignedSalesUserId) params.set("assignedSalesUserId", assignedSalesUserId);
     if (outstandingOnly) params.set("outstandingOnly", "true");
+    if (status !== "ACTIVE") params.set("status", status);
     params.set("page", String(nextPage));
     params.set("pageSize", String(pageSize));
 
@@ -195,7 +199,20 @@ export function CustomersList({
                   ))}
                 </select>
               </div>
-              <div className="md:col-span-4 flex flex-wrap items-end gap-3">
+              <div className="space-y-2">
+                <Label htmlFor="customerStatus">Status</Label>
+                <select
+                  id="customerStatus"
+                  className="flex h-10 w-full rounded-md border border-slate-300 bg-white px-3 text-sm"
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as "ACTIVE" | "INACTIVE" | "ALL")}
+                >
+                  <option value="ACTIVE">Active</option>
+                  <option value="INACTIVE">Inactive (deleted)</option>
+                  <option value="ALL">All</option>
+                </select>
+              </div>
+              <div className="md:col-span-3 flex flex-wrap items-end gap-3">
                 <label className="flex h-10 items-center gap-2 text-sm text-slate-700">
                   <input
                     type="checkbox"

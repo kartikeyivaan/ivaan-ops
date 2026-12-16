@@ -5,6 +5,7 @@ import { writeAuditLog } from "@/lib/audit";
 import {
   assertCompanyAccess,
   canEditCustomers,
+  canApproveCustomerDeletion,
   canEditIncentiveCredit,
   canViewCustomers,
 } from "@/lib/customer-permissions";
@@ -105,6 +106,18 @@ export async function PATCH(request: Request, context: RouteContext) {
   });
   if (!existing) {
     return errorResponse("NOT_FOUND", "Customer not found.", 404);
+  }
+
+  if (
+    parsed.data.status !== undefined &&
+    parsed.data.status !== existing.status &&
+    !canApproveCustomerDeletion(session.user.roles)
+  ) {
+    return errorResponse(
+      "FORBIDDEN",
+      "Only Super Admins can change customer status. Use Delete Customer to request it.",
+      403,
+    );
   }
 
   try {

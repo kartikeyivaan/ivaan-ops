@@ -98,6 +98,7 @@ export async function getWorkQueue(
         where: {
           AND: [
             scope,
+            { status: "ACTIVE" as const },
             ...(salesUserId ? [{ assignedSalesUserId: salesUserId }] : []),
           ],
         },

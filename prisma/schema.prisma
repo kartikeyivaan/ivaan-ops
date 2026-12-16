@@ -92,6 +92,13 @@ enum CustomerStatus {
   INACTIVE
 }
 
+enum CustomerDeletionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
 enum PricingType {
   WP
   UNIT
@@ -1012,6 +1019,8 @@ model User {
   docGenGenerationsCreated               DocGenGeneration[]                @relation("DocGenGenerationCreatedBy")
   earlyInvoicesRequested                 EarlyInvoiceRequest[]             @relation("EarlyInvoiceRequestedBy")
   earlyInvoicesRecorded                  EarlyInvoiceRequest[]             @relation("EarlyInvoiceRecordedBy")
+  customerDeletionsRequested             CustomerDeletionRequest[]         @relation("CustomerDeletionRequestedBy")
+  customerDeletionsDecided               CustomerDeletionRequest[]         @relation("CustomerDeletionDecidedBy")
 
   @@map("users")
   monthlyAuditsStarted   InventoryMonthlyAudit[] @relation("MonthlyAuditStartedBy")
@@ -1197,11 +1206,35 @@ model Customer {
   refunds                CustomerRefund[]
   docGenProfiles         DocGenProfile[]
   earlyInvoiceRequests   EarlyInvoiceRequest[]
+  deletionRequests       CustomerDeletionRequest[]
 
   @@index([customerName])
   @@index([city])
   @@index([assignedSalesUserId])
   @@map("customers")
+}
+
+/// Sales asks to delete a customer; a Super Admin approves. Approval only marks
+/// the customer INACTIVE: its quotations, PIs and payments stay intact.
+model CustomerDeletionRequest {
+  id              String                 @id @default(uuid()) @db.Uuid
+  customerId      String                 @map("customer_id") @db.Uuid
+  status          CustomerDeletionStatus @default(PENDING)
+  reason          String
+  requestedById   String                 @map("requested_by") @db.Uuid
+  decidedById     String?                @map("decided_by") @db.Uuid
+  decidedAt       DateTime?              @map("decided_at")
+  rejectionReason String?                @map("rejection_reason")
+  createdAt       DateTime               @default(now()) @map("created_at")
+  updatedAt       DateTime               @updatedAt @map("updated_at")
+
+  customer    Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  requestedBy User     @relation("CustomerDeletionRequestedBy", fields: [requestedById], references: [id])
+  decidedBy   User?    @relation("CustomerDeletionDecidedBy", fields: [decidedById], references: [id])
+
+  @@index([status])
+  @@index([customerId])
+  @@map("customer_deletion_requests")
 }
 
 model CustomerContact {

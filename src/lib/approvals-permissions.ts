@@ -1,5 +1,6 @@
 import { canApproveDispatchCancel } from "@/lib/dispatch-permissions";
 import { canApproveRefund } from "@/lib/customer-refund-permissions";
+import { canApproveCustomerDeletion } from "@/lib/customer-permissions";
 import { canApproveOpeningStock } from "@/lib/inventory-audit-permissions";
 import {
   canApproveIncomingLotEdit,
@@ -56,6 +57,7 @@ export function canApproveAnyWorkflow(userRoles: string[]): boolean {
     canApprovePanelDamage(userRoles) ||
     canApproveIncomingLotEdit(userRoles) ||
     canApproveProductRateChange(userRoles) ||
-    canApproveRefund(userRoles)
+    canApproveRefund(userRoles) ||
+    canApproveCustomerDeletion(userRoles)
   );
 }

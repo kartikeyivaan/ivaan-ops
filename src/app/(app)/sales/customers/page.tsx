@@ -42,7 +42,12 @@ export default async function CustomersPage({ searchParams }: PageProps) {
   });
   const filters = parsed.success ? parsed.data : customerSearchSchema.parse({});
 
-  const customersPage = await listCustomers(prisma, companyId, filters);
+  const statusFilter = filters.status ?? "ACTIVE";
+  const customersPage = await listCustomers(prisma, companyId, {
+    ...filters,
+    // Deleted (inactive) customers stay hidden unless the Status filter asks for them.
+    status: statusFilter === "ALL" ? undefined : statusFilter,
+  });
   const customers = customersPage.items;
 
   const salesExecutives = await prisma.user.findMany({
@@ -74,6 +79,7 @@ export default async function CustomersPage({ searchParams }: PageProps) {
         canEdit={canEditCustomers(session.user.roles)}
         canReassign={canReassignCustomers(session.user.roles)}
         initialOutstandingOnly={Boolean(filters.outstandingOnly)}
+        initialStatus={statusFilter}
       />
     </Suspense>
   );

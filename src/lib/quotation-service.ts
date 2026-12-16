@@ -609,6 +609,7 @@ export async function createQuotation(
     where: { id: input.customerId },
   });
   if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
+  if (customer.status === "INACTIVE") throw new Error("CUSTOMER_INACTIVE");
 
   if (input.lines.length === 0) throw new Error("LINES_REQUIRED");
 
@@ -699,6 +700,19 @@ export async function createQuotation(
   });
 }
 
+/** Deleted (inactive) customers cannot get new quotations, revisions or PIs. */
+export async function assertCustomerActive(
+  prisma: PrismaClient,
+  customerId: string,
+): Promise<void> {
+  const customer = await prisma.customer.findUnique({
+    where: { id: customerId },
+    select: { status: true },
+  });
+  if (!customer) throw new Error("CUSTOMER_NOT_FOUND");
+  if (customer.status === "INACTIVE") throw new Error("CUSTOMER_INACTIVE");
+}
+
 export async function reviseQuotation(
   prisma: PrismaClient,
   input: {
@@ -720,6 +734,7 @@ export async function reviseQuotation(
   if (!source) throw new Error("NOT_FOUND");
   if (source.status === QuotationStatus.CONVERTED) throw new Error("ALREADY_CONVERTED");
   if (source.status === QuotationStatus.DRAFT) throw new Error("DRAFT_CANNOT_REVISE");
+  await assertCustomerActive(prisma, source.customerId);
 
   const rootId = source.parentQuotationId ?? source.id;
   const root = source.parentQuotationId

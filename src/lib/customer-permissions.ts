@@ -35,6 +35,16 @@ export function canReassignCustomers(userRoles: string[]): boolean {
   return hasRole(userRoles, [...REASSIGN_ROLES]);
 }
 
+/** Sales can ask for a customer to be deleted (made inactive). */
+export function canRequestCustomerDeletion(userRoles: string[]): boolean {
+  return hasRole(userRoles, [...EDIT_ROLES]);
+}
+
+/** Only Super Admins decide deletion requests, or change a customer's status directly. */
+export function canApproveCustomerDeletion(userRoles: string[]): boolean {
+  return isSuperAdmin(userRoles);
+}
+
 export function canImportCustomers(userRoles: string[]): boolean {
   return canEditCustomers(userRoles);
 }

@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/table";
 import {
   EarlyInvoicePanel,
+  RequestEarlyInvoiceButton,
   type PiEarlyInvoice,
 } from "@/components/proforma-invoices/early-invoice-panel";
 import {
@@ -317,6 +318,14 @@ export function ProformaInvoiceDetail({
   const showDispatchTodayCard =
     readyForDispatch &&
     (canMarkDispatchToday || canApproveDispatchToday || dispatchToday?.active);
+  // Mirrors the server checks in requestEarlyInvoice so the header button can explain itself.
+  const earlyInvoiceBlockedReason = dispatchToday?.pendingApproval
+    ? "Dispatch Today is waiting for sales manager / admin approval. You can request the early invoice once it is approved."
+    : !dispatchToday?.active
+      ? "Mark this PI for Dispatch Today first (Dispatch Today card below), then request the early invoice."
+      : pi.pendingEdit
+        ? "A PI edit is waiting for approval. Request the early invoice after it is decided."
+        : null;
 
   async function handleIssue() {
     setLoading(true);
@@ -1170,6 +1179,14 @@ export function ProformaInvoiceDetail({
               <XCircle className="h-4 w-4" />
               Recall Dispatch Today
             </Button>
+          ) : null}
+          {canMarkDispatchToday && readyForDispatch ? (
+            <RequestEarlyInvoiceButton
+              piId={pi.id}
+              earlyInvoice={earlyInvoice}
+              blockedReason={earlyInvoiceBlockedReason}
+              defaultVehicleNo={dispatchToday?.draft?.vehicleNo ?? ""}
+            />
           ) : null}
           {canApproveCreditSm && pi.credit?.status === "PENDING_SM" ? (
             <>

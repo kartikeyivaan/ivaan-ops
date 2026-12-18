@@ -4,6 +4,7 @@ import { UserStatus } from "@prisma/client";
 import { auth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, RATE_LIMIT_TIERS } from "@/lib/rate-limit";
 import { isSuperAdmin } from "@/lib/rbac";
 import { changePasswordSchema } from "@/lib/validations";
 
@@ -17,6 +18,9 @@ export async function PATCH(request: Request, context: RouteContext) {
       { status: 403 },
     );
   }
+
+  const rl = await checkRateLimit(RATE_LIMIT_TIERS.strict, session.user.id);
+  if (rl.limited) return rl.response;
 
   const { id } = await context.params;
   const existing = await prisma.user.findUnique({ where: { id } });

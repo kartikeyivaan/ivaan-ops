@@ -3,6 +3,7 @@ import { auth } from "@/lib/auth";
 import { approveCrossCompanyTransferPlan } from "@/lib/cross-company-transfer-service";
 import { canApproveDispatchToday } from "@/lib/pi-permissions";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, RATE_LIMIT_TIERS } from "@/lib/rate-limit";
 import { requireApprovalCompany } from "@/lib/session";
 import { z } from "zod";
 
@@ -21,6 +22,9 @@ export async function POST(request: Request, context: RouteContext) {
   if (!session?.user || !canApproveDispatchToday(session.user.roles)) {
     return errorResponse("FORBIDDEN", "You do not have permission for this action.", 403);
   }
+
+  const rl = await checkRateLimit(RATE_LIMIT_TIERS.standard, session.user.id);
+  if (rl.limited) return rl.response;
 
   let companyId: string;
   try {

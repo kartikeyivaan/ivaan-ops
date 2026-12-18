@@ -50,8 +50,33 @@ function tracingKeysFor(route: string): string[] {
 }
 
 /**
- * Baseline security headers. CSP is intentionally not set yet; see the
- * follow-up list in the commit/PR notes.
+ * Content-Security-Policy in report-only mode. Violations are logged in the
+ * browser console but nothing is blocked, so the app keeps working while we
+ * collect data on what would break under enforcement.
+ *
+ * Allowed origins:
+ *   - 'self'            — own domain (scripts, styles, images, fonts, frames)
+ *   - 'unsafe-inline'   — Next.js hydration scripts + Tailwind/inline styles
+ *   - va.vercel-scripts.com   — @vercel/speed-insights script loader
+ *   - vitals.vercel-insights.com — speed-insights beacon endpoint
+ *   - data: / blob:     — letter-preview logo/signature/stamp images
+ */
+const cspDirectives = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://va.vercel-scripts.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self'",
+  "connect-src 'self' https://vitals.vercel-insights.com https://va.vercel-scripts.com",
+  "frame-src 'self'",
+  "frame-ancestors 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
+/**
+ * Baseline security headers.
  *
  * X-Frame-Options is DENY globally. The PDF routes below are embedded in
  * same-origin <iframe> previews (letter-detail, document-generator wizard and
@@ -59,6 +84,10 @@ function tracingKeysFor(route: string): string[] {
  * matching header rule, and the later, more specific rule wins for the same key.
  */
 const securityHeaders = [
+  {
+    key: "Content-Security-Policy-Report-Only",
+    value: cspDirectives,
+  },
   {
     key: "Strict-Transport-Security",
     value: "max-age=31536000; includeSubDomains",

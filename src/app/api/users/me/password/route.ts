@@ -3,6 +3,7 @@ import bcrypt from "bcryptjs";
 import { auth } from "@/lib/auth";
 import { writeAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, RATE_LIMIT_TIERS } from "@/lib/rate-limit";
 import { selfChangePasswordSchema } from "@/lib/validations";
 
 export async function PATCH(request: Request) {
@@ -13,6 +14,9 @@ export async function PATCH(request: Request) {
       { status: 401 },
     );
   }
+
+  const rl = await checkRateLimit(RATE_LIMIT_TIERS.strict, session.user.id);
+  if (rl.limited) return rl.response;
 
   const body = await request.json();
   const parsed = selfChangePasswordSchema.safeParse(body);
